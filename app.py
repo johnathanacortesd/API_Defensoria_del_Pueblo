@@ -1,6 +1,7 @@
 # ======================================
 # Importaciones
 # ======================================
+import concurrent.futures
 import html
 import io
 import logging
@@ -59,7 +60,7 @@ from perfil_cliente import cargar_perfil, guardar_perfil, listar_perfiles, slugi
 from pipeline import (process_dossier, leer_columnas_xlsx, sugerir_columna,
                       renombrar_columnas_xlsx, construir_ai_config_custom,
                       LimiteFilasError, ErrorSheetsAnalizadas,
-                      cargar_hoja_analizadas)
+                      cargar_ids_analizados_desde_sheets)
 
 # Versión visible de la app (se muestra en el encabezado). Actualizar en cada release.
 APP_VERSION = "v1.35"
@@ -451,6 +452,9 @@ def _render_resultados(vista: list, analisis: dict, tiempos: list) -> None:
                              "% del total", format="%.1f%%", min_value=0, max_value=100, color="gray")})
 
 
+_EJECUTOR_SHEETS = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+
+
 def run_cleaning_process(df_file, file_meta=None, ai_config=None):
     file_meta = file_meta or {}
     file_label = file_meta.get("name", "")
@@ -468,6 +472,17 @@ def run_cleaning_process(df_file, file_meta=None, ai_config=None):
         panel.markdown(_render_live_html(pct, msg, elapsed, file_label, active), unsafe_allow_html=True)
         progress_bar.progress(min(100, max(0, int(pct))), text=msg)
 
+    # v1.36 (agilidad): la hoja de notas ya analizadas se descarga en
+    # segundo plano desde el primer instante, mientras se carga la
+    # configuración y se lee el Excel; el pipeline la espera solo si hace
+    # falta, con el reloj del panel en marcha.
+    _excluir = bool(ai_config and ai_config.get("excluir_analizados"))
+    ai_config_efectivo = ai_config
+    if _excluir:
+        ai_config_efectivo = dict(ai_config)
+        ai_config_efectivo["ids_analizados"] = _EJECUTOR_SHEETS.submit(
+            cargar_ids_analizados_desde_sheets)
+
     paint(1, "Cargando configuración…")
 
     with st.status("Procesando dossier…", expanded=True) as status_widget:
@@ -477,24 +492,6 @@ def run_cleaning_process(df_file, file_meta=None, ai_config=None):
 
         try:
             region_map, internet_map = load_config_from_sheets()
-            # v1.7: filtro de notas ya analizadas (Google Sheets). Se lee
-            # la hoja actual en cada corrida; si no se puede leer y el
-            # filtro está activado, se detiene sin procesar (el usuario
-            # puede desactivar el filtro y procesar todo).
-            ai_config_efectivo = ai_config
-            _excluir = bool(ai_config and ai_config.get("excluir_analizados"))
-            if _excluir:
-                paint(1, "Leyendo notas ya analizadas (Google Sheets)…")
-                try:
-                    ids_analizados, _ = cargar_hoja_analizadas(con_referencias=False)
-                except ErrorSheetsAnalizadas as exc:
-                    status_widget.update(
-                        label="No se pudo leer la hoja de notas ya analizadas",
-                        state="error")
-                    st.error(f"⚠️ {exc}")
-                    return
-                ai_config_efectivo = dict(ai_config)
-                ai_config_efectivo["ids_analizados"] = ids_analizados
             result = process_dossier(
                 df_file,
                 region_map,
@@ -508,6 +505,15 @@ def run_cleaning_process(df_file, file_meta=None, ai_config=None):
             paint(100, "Limpieza completada")
             status_widget.update(label="✓ Limpieza completada con éxito", state="complete")
             time.sleep(0.4)
+        except ErrorSheetsAnalizadas as exc:
+            # v1.7: si la hoja de notas ya analizadas no se puede leer y el
+            # filtro está activado, se detiene sin procesar (el usuario
+            # puede desactivar el filtro y procesar todo).
+            status_widget.update(
+                label="No se pudo leer la hoja de notas ya analizadas",
+                state="error")
+            st.error(f"⚠️ {exc}")
+            return
         except LimiteFilasError as exc:
             # v4.45: mensaje directo al usuario, sin el prefijo genérico de
             # interrupción: el archivo supera el máximo de filas permitido.

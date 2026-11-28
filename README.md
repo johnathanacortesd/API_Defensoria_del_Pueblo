@@ -5,6 +5,17 @@ con una función nueva en la **v1.0**: **Resumen para informe** a partir de
 un xlsx corregido.
 
 
+### v1.36 — Lectura ágil de las notas ya analizadas (2026-11-28)
+
+- De la hoja de notas ya analizadas (Google Sheets) se descarga **solo la
+  columna ID** (consulta gviz de Google), no las 32 mil filas con sus 21
+  columnas. Si esa consulta no responde, se usa la exportación completa de
+  antes.
+- La hoja se lee **en segundo plano** desde que empieza el proceso, a la
+  vez que se carga la configuración y se lee el Excel.
+- El reloj del panel ya no se queda en 00:01 mientras se espera la hoja, y
+  la tabla «Tiempo por etapa» muestra cuánto tardó esa lectura.
+
 ### v1.35 — Inicio de la columna «texto» (2026-11-28)
 
 - «texto» ya no empieza con guiones, espacios, «:» ni signos sueltos

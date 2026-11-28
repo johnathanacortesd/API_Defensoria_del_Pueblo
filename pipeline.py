@@ -489,6 +489,69 @@ def _columna_id_dossier(df):
     return None
 
 
+def _gviz_url(export_url, query):
+    """URL de consulta gviz (CSV) de la misma hoja que `export_url`, o None
+    si la URL no es de Google Sheets (p. ej. un archivo local en pruebas)."""
+    m = re.match(r"(https://docs\.google\.com/spreadsheets/d/[^/]+)", str(export_url or ""))
+    if not m:
+        return None
+    gid = re.search(r"[?&#]gid=(\d+)", str(export_url))
+    from urllib.parse import quote
+    u = f"{m.group(1)}/gviz/tq?tqx=out:csv&headers=1&tq={quote(query)}"
+    return u + (f"&gid={gid.group(1)}" if gid else "")
+
+
+def _letra_columna(idx):
+    """0 -> A, 25 -> Z, 26 -> AA."""
+    letras = ""
+    idx += 1
+    while idx:
+        idx, r = divmod(idx - 1, 26)
+        letras = chr(65 + r) + letras
+    return letras
+
+
+def _ids_por_gviz(url):
+    """v1.36 (agilidad): descarga SOLO la columna ID de la hoja con la
+    consulta gviz de Google (primero el encabezado, luego esa columna), en
+    vez de las 32 mil filas x 21 columnas de la exportación completa.
+    Devuelve el conjunto de IDs, o None si no se pudo (se usa la
+    exportación completa de siempre)."""
+    u_head = _gviz_url(url, "select * limit 0")
+    if not u_head:
+        return None
+    try:
+        cols = list(pd.read_csv(u_head, dtype=str, nrows=0).columns)
+        idx = None
+        for i, c in enumerate(cols):
+            if str(c).replace(" ", "").replace("_", "").lower() in ("id", "idnoticia", "noticiaid"):
+                idx = i
+                break
+        if idx is None:
+            return None
+        letra = _letra_columna(idx)
+        df = pd.read_csv(_gviz_url(url, f"select {letra} where {letra} is not null"),
+                         dtype=str, keep_default_na=False)
+        if df.shape[1] < 1:
+            return None
+        ids = set()
+        for v in df.iloc[:, 0]:
+            v = str(v).strip()
+            # gviz entrega el valor con el formato de la hoja: «11,714,750»
+            # o «11.714.750» si la columna tiene separador de miles.
+            if re.fullmatch(r"\d{1,3}([.,]\d{3})+", v):
+                v = re.sub(r"[.,]", "", v)
+            n = normalizar_id(v)
+            if n is not None:
+                ids.add(n)
+        return ids or None
+    except Exception:
+        logging.getLogger(__name__).info(
+            "Lectura rápida (gviz) de la hoja de analizadas no disponible; "
+            "se usa la exportación completa.", exc_info=True)
+        return None
+
+
 def cargar_ids_analizados_desde_sheets(url=None):
     """Lee la columna ID de la hoja de notas ya analizadas y devuelve
     el conjunto de IDs normalizados. Sin caché: cada corrida lee la
@@ -496,6 +559,9 @@ def cargar_ids_analizados_desde_sheets(url=None):
     corridas). Lanza ErrorSheetsAnalizadas si no se puede leer o si
     no trae columna ID."""
     url = url or SHEETS_ANALIZADAS_CSV_URL
+    ids_rapidos = _ids_por_gviz(url)
+    if ids_rapidos is not None:
+        return ids_rapidos
     # v1.8-rendimiento: la hoja trae 32 mil filas y 21 columnas, pero solo
     # hace falta la columna ID. Se pide solo esa columna (usecols) para
     # no parsear ni cargar en memoria títulos y resúmenes de 32 mil
@@ -1874,6 +1940,22 @@ def process_dossier(
     omitidas_analizadas = 0
     omitidas_aplicado = False
     omitidas_tiene_col_id = False
+    # v1.36: la app puede pasar la lectura de la hoja como un futuro que
+    # corre en segundo plano mientras se lee el Excel; aquí se espera (si
+    # aún no terminó) refrescando el reloj del panel.
+    _ids_pend = (ai_config or {}).get("ids_analizados")
+    if hasattr(_ids_pend, "result") and hasattr(_ids_pend, "done"):
+        _t_espera = time.time()
+        while not _ids_pend.done():
+            emit_progress(progress, 2, "Leyendo notas ya analizadas (Google Sheets)… "
+                          f"{int(time.time() - _t_espera)} s")
+            try:
+                _ids_pend.result(timeout=0.5)
+            except Exception:
+                pass
+        ai_config = dict(ai_config)
+        ai_config["ids_analizados"] = _ids_pend.result()  # relanza ErrorSheetsAnalizadas
+        _etapa("Lectura de notas ya analizadas (Google Sheets)")
     if ai_config and ai_config.get("excluir_analizados") \
             and ai_config.get("ids_analizados") is not None:
         df_normalized, omitidas_analizadas, omitidas_aplicado, \

@@ -25,7 +25,7 @@ Cuentan como la Defensoría:
   - alguien le pide intervenir;
   - un titular "relacionado";
   - la nota se centra en la respuesta de otra entidad a la Defensoría.
-  - otra entidad actúa "en atención a" una alerta suya, o la alerta solo es la fuente de un dato;
+  - la alerta solo es la fuente de un dato o se nombran sus alertas en general;
   - aparece en un listado junto a otras entidades.
 - **Negativo:** críticas, cuestionamientos o señalamientos de omisión contra la Defensoría o sus voceros (por ejemplo, "entidad que tampoco colaboró").
 - Si la nota mezcla una acción con una crítica explícita, va como Neutro.
@@ -73,7 +73,7 @@ Casos reales de consolidados ya revisados. Antes de clasificar, compara cada not
 21. "…instó al Gobierno Nacional, a la Defensoría del Pueblo y al Ministerio Público a intervenir de manera inmediata." → **Neutro / Desplazamiento en Pilizá tras asesinato**. Alguien le pide intervenir.
 22. "La familia espera que un abogado de oficio de la Defensoría del Pueblo asuma el caso…" → **Neutro / Joven detenido por presunta suplantación de identidad**.
 23. "…que las alertas tempranas emitidas por la Defensoría del Pueblo sean incorporadas obligatoriamente en los estudios de seguridad de los periodistas." → **Neutro / Corte ordena a UNP incluir sus alertas tempranas**. **No** va como "Alerta temprana": la protagonista es la Corte y la Defensoría no emite ninguna alerta.
-23a. "En atención a los riesgos advertidos en las alertas tempranas N.º 023-2024 y 001-2025, emitidas por la Defensoría del Pueblo, tropas… del Ejército Nacional… desarrollaron una operación militar…" → **Neutro / Operación del Ejército contra drones en Caquetá**. **No** va como "Alerta temprana": el protagonista es el Ejército y las alertas son un antecedente de años anteriores, como en el ejemplo 23.
+23a. "Asimismo, la institución indicó que la intervención se desarrolló en atención a los riesgos advertidos por la Defensoría del Pueblo en las alertas tempranas 023 de 2024 y 001 de 2025." (el Ejército destruye explosivos en Caquetá) → **Positivo / Alerta temprana**. La nota nombra alertas tempranas concretas de la Defensoría, con su número, y la operación responde a ellas: va el subtema fijo. Compáralo con el ejemplo 23, donde la Corte habla de las alertas en general y la Defensoría no emite ninguna.
 23b. "Según informes de inteligencia del Ejército y las alertas tempranas de la Defensoría del Pueblo, la Serranía de San Lucas concentra una de las mayores reservas auríferas del país…" → **Neutro / Confrontación armada en el sur de Bolívar**. La alerta solo es la fuente de un dato. En cambio, "La Defensoría del Pueblo advirtió sobre esa situación del orden público" en una nota del mismo hecho va como Positivo con el mismo subtema (ejemplo 6).
 24. "La defensora del Pueblo, Iris Marín Ortiz, coincidió en que los grupos armados van varios pasos por delante del Estado…" → **Neutro / Debate sobre paz y seguridad en territorios**. Es la opinión de la defensora en un foro, no una acción propia.
 25. "Defensoría del Pueblo registra 162 casos de reclutamiento de menores en Colombia durante el 2026" (titular relacionado dentro de una nota sobre un ataque en Condoto) → **Neutro / Ataque con drones en Condoto**.
@@ -90,5 +90,5 @@ Casos reales de consolidados ya revisados. Antes de clasificar, compara cada not
 - Poner "Alerta temprana" cuando la expresión aparece pero la Defensoría no emite la alerta (ejemplo 23).
 - Subtemas que repiten "Defensoría": basta con "Advertencias por drones en Bolívar".
 - Partir la misma alerta en varios subtemas. Todas las notas de la Alerta Temprana 032 de 2026 para Santa Rosa, Cauca (las que dicen "alerta temprana", "alerta de inminencia" o solo "alertó sobre riesgos") van como "Alerta temprana" (ejemplo 4a).
-- Poner "Alerta temprana" cuando otra entidad actúa por una alerta antigua o la alerta es solo la fuente de un dato (ejemplos 23a y 23b).
+- Poner "Alerta temprana" cuando la alerta es solo la fuente de un dato o se habla de las alertas en general (ejemplos 23 y 23b). Si la nota nombra una alerta temprana concreta de la Defensoría (con su número o "emitió una alerta temprana"), sí va "Alerta temprana", aunque quien actúe sea otra entidad (ejemplo 23a).
 - Tomar como la marca palabras parecidas que no lo son: "defensores del narcotráfico", "defensores ambientales" o "defensoras de derechos" no son la Defensoría. Si la nota no la nombra de otra forma, la mención no cuenta.

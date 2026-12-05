@@ -5,6 +5,17 @@ con una función nueva en la **v1.0**: **Resumen para informe** a partir de
 un xlsx corregido.
 
 
+### v1.38 — Clasificación con IA: salidas estructuradas (2026-12-04)
+
+- Corrige el error 400 «tool_choice: type "tool" and "any" are not supported
+  for this model»: Claude Sonnet 5.5 no acepta forzar una herramienta. La
+  clasificación ahora pide la respuesta con **salidas estructuradas**
+  (`output_config.format` con `json_schema`, objetos con
+  `additionalProperties: false`), que garantizan el formato sin herramientas.
+- Si la respuesta queda cortada (`max_tokens`) o no es un JSON válido, se
+  avisa y se entrega el archivo limpio, como cualquier otro error de la IA.
+- `anthropic>=2.17.0` en requirements.txt (versión con `output_config`).
+
 ### v1.37 — Clasificación opcional de tono y subtema con IA (2026-12-04)
 
 - Nuevo paso **3. Clasificación con IA (opcional)**, apagado por defecto. Si
@@ -31,7 +42,7 @@ un xlsx corregido.
   hipervínculos no cambia. Si la API falla, se entrega el archivo limpio y
   se avisa.
 - Requiere `ANTHROPIC_API_KEY` en los secrets de Streamlit (paquete
-  `anthropic`). La guía va con caché de prompt para abaratar los lotes.
+  `anthropic`). Usa salidas estructuradas (`output_config.format`), porque Sonnet 5.5 no acepta forzar una herramienta. La guía va con caché de prompt para abaratar los lotes.
 - Código: `clasificador_ia.py`; pruebas: `tests/test_clasificador_ia.py` y
   `tests/test_app_clasificacion_ia.py` (con un modelo simulado, sin llamar
   a la API).

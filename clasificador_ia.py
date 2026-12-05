@@ -23,7 +23,8 @@ o una anterior del archivo, y las notas cuyo ID ya está en el consolidado
 toman la clasificación que ya tienen allí (no se vuelven a enviar al modelo).
 
 `llamar` es inyectable para las pruebas: recibe (system, user, tool) y
-devuelve el dict con los argumentos de la herramienta.
+devuelve el dict que cumple `tool["input_schema"]` (en la API real, con
+salidas estructuradas: output_config.format).
 """
 from __future__ import annotations
 
@@ -224,35 +225,57 @@ HERRAMIENTA_ACORTAR = {
 }
 
 
+def esquema_estricto(esquema):
+    """Copia del esquema con additionalProperties=false en cada objeto, como
+    piden las salidas estructuradas (output_config.format)."""
+    if isinstance(esquema, dict):
+        nuevo = {k: esquema_estricto(v) for k, v in esquema.items()}
+        if nuevo.get("type") == "object":
+            nuevo["additionalProperties"] = False
+        return nuevo
+    if isinstance(esquema, list):
+        return [esquema_estricto(x) for x in esquema]
+    return esquema
+
+
 def llamar_anthropic(api_key: str, modelo: str = MODELO) -> Callable[[str, str, dict], dict]:
-    """Devuelve una función que llama a la API de Anthropic y obliga al modelo
-    a responder con la herramienta indicada. La guía va como system con
-    caché de prompt, porque se repite en cada lote."""
+    """Devuelve una función que llama a la API de Anthropic y obtiene la
+    respuesta como JSON que cumple el esquema de `tool["input_schema"]`.
+
+    Sonnet 5.5 no acepta forzar una herramienta (tool_choice «tool»/«any»
+    da error 400), así que se usan salidas estructuradas
+    (output_config.format con json_schema), que garantizan el formato.
+    La guía va como system con caché de prompt, porque se repite en cada lote."""
     try:
         import anthropic
     except ImportError as exc:  # pragma: no cover
         raise ErrorClasificacion("Falta el paquete anthropic (pip install -r requirements.txt).") from exc
-    cliente = anthropic.Anthropic(api_key=api_key, max_retries=3, timeout=180)
+    cliente = anthropic.Anthropic(api_key=api_key, max_retries=3, timeout=300)
 
     def llamar(system: str, user: str, tool: dict) -> dict:
         resp = cliente.messages.create(
             model=modelo,
-            max_tokens=8000,
+            max_tokens=16000,
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-            tools=[tool],
-            tool_choice={"type": "tool", "name": tool["name"]},
+            output_config={"format": {"type": "json_schema",
+                                      "schema": esquema_estricto(tool["input_schema"])}},
             messages=[{"role": "user", "content": user}],
         )
-        for bloque in resp.content:
-            if getattr(bloque, "type", "") == "tool_use":
-                return dict(bloque.input)
-        raise ErrorClasificacion("El modelo no devolvió la clasificación.")
+        if getattr(resp, "stop_reason", None) == "max_tokens":
+            raise ErrorClasificacion("La respuesta del modelo quedó cortada (max_tokens). Prueba con lotes más pequeños.")
+        if getattr(resp, "stop_reason", None) == "refusal":
+            raise ErrorClasificacion("El modelo no quiso clasificar este lote.")
+        texto = "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", "") == "text")
+        try:
+            return json.loads(texto)
+        except ValueError as exc:
+            raise ErrorClasificacion("El modelo no devolvió un JSON válido.") from exc
 
     return llamar
 
 
 def _instrucciones_salida(cfg) -> str:
-    base = ("\n\n# Formato de respuesta\nResponde solo con la herramienta. Una entrada por nota, con el mismo id. "
+    base = ("\n\n# Formato de respuesta\nResponde solo con el JSON pedido: una entrada por nota, con el mismo id. "
             f"El subtema tiene máximo {MAX_PALABRAS} palabras, se lee como frase completa y no lleva paréntesis. "
             "Si un hecho ya está en la lista de subtemas del día, usa exactamente ese nombre. "
             "Marca dudoso=true solo cuando la regla no decide con claridad.")

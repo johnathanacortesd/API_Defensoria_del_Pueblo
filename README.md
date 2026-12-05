@@ -5,6 +5,37 @@ con una función nueva en la **v1.0**: **Resumen para informe** a partir de
 un xlsx corregido.
 
 
+### v1.37 — Clasificación opcional de tono y subtema con IA (2026-12-04)
+
+- Nuevo paso **3. Clasificación con IA (opcional)**, apagado por defecto. Si
+  se activa, después de la limpieza **Claude Sonnet 5.5** (`claude-sonnet-5-5`)
+  llena Tono_IA y Subtema_IA. Sin la casilla, la app hace lo mismo que antes (solo
+  limpieza).
+- El modelo lee cada nota (título, medio, texto y resumen) con
+  `guia_clasificacion.md`: las reglas de Defensoría (reglas de tono y subtema, Alerta temprana, Foto) y **ejemplos de referencia**
+  tomados de consolidados ya revisados.
+- **Consolidado del boletín (opcional):** si se sube, el modelo recibe los
+  subtemas que ya existen ese día para repetir el mismo nombre en el mismo
+  hecho; las notas cuyo ID ya está en el consolidado conservan su
+  clasificación y se marcan como duplicadas las que repiten Medio y Web Ext.
+- Al final, un pase de **unificación** junta los subtemas nuevos que son el
+  mismo hecho y se **validan** en código: máximo 8 palabras (con un
+  reintento para acortar), sin paréntesis, valores permitidos y subtemas
+  fijos.
+- Las duplicadas del archivo («ID duplicada») quedan Duplicada / - y no se
+  envían al modelo.
+- En resultados se ven la distribución de tonos, los subtemas nuevos, los
+  unificados y los **casos dudosos** para revisar.
+- Solo se escriben las columnas de clasificación (e «ID duplicada» en las
+  duplicadas frente al consolidado); el resto de celdas, estilos e
+  hipervínculos no cambia. Si la API falla, se entrega el archivo limpio y
+  se avisa.
+- Requiere `ANTHROPIC_API_KEY` en los secrets de Streamlit (paquete
+  `anthropic`). La guía va con caché de prompt para abaratar los lotes.
+- Código: `clasificador_ia.py`; pruebas: `tests/test_clasificador_ia.py` y
+  `tests/test_app_clasificacion_ia.py` (con un modelo simulado, sin llamar
+  a la API).
+
 ### v1.36 — Lectura ágil de las notas ya analizadas (2026-11-28)
 
 - De la hoja de notas ya analizadas (Google Sheets) se descarga **solo la

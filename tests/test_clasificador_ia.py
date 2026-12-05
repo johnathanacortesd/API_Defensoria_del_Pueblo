@@ -183,19 +183,19 @@ def test_la_guia_del_repo_existe_y_trae_ejemplos():
     assert "8 palabras" in guia
 
 
-def test_llamada_a_anthropic_fuerza_la_herramienta_y_usa_cache(monkeypatch):
+def test_llamada_a_anthropic_usa_salida_estructurada_sin_forzar_herramienta(monkeypatch):
     import sys
     import types
     capturado = {}
 
     class Bloque:
-        type = "tool_use"
-        input = {"notas": []}
+        type = "text"
+        text = '{"notas": []}'
 
     class Mensajes:
         def create(self, **kw):
             capturado.update(kw)
-            return types.SimpleNamespace(content=[Bloque()])
+            return types.SimpleNamespace(content=[Bloque()], stop_reason="end_turn")
 
     class Cliente:
         def __init__(self, **kw):
@@ -207,6 +207,33 @@ def test_llamada_a_anthropic_fuerza_la_herramienta_y_usa_cache(monkeypatch):
     tool = ci._herramienta_clasificar(CFG)
     assert llamar("GUIA", "hola", tool) == {"notas": []}
     assert capturado["model"] == "claude-sonnet-5-5"
-    assert capturado["tool_choice"] == {"type": "tool", "name": tool["name"]}
+    # Sonnet 5.5 rechaza tool_choice «tool»/«any» (error 400): no se envían herramientas.
+    assert "tool_choice" not in capturado and "tools" not in capturado
+    esquema = capturado["output_config"]["format"]["schema"]
+    assert capturado["output_config"]["format"]["type"] == "json_schema"
+    assert esquema["additionalProperties"] is False
+    assert esquema["properties"]["notas"]["items"]["additionalProperties"] is False
     assert capturado["system"][0]["cache_control"] == {"type": "ephemeral"}
     assert capturado["init"]["api_key"] == "clave"
+
+
+def test_respuesta_cortada_o_invalida_avisa(monkeypatch):
+    import sys
+    import types
+
+    def cliente_con(texto, stop):
+        class Mensajes:
+            def create(self, **kw):
+                return types.SimpleNamespace(
+                    content=[types.SimpleNamespace(type="text", text=texto)], stop_reason=stop)
+
+        class Cliente:
+            def __init__(self, **kw):
+                self.messages = Mensajes()
+        return Cliente
+
+    tool = ci._herramienta_clasificar(CFG)
+    for texto, stop in (('{"notas": [', "max_tokens"), ("no es json", "end_turn")):
+        monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=cliente_con(texto, stop)))
+        with pytest.raises(ci.ErrorClasificacion):
+            ci.llamar_anthropic("clave")("GUIA", "hola", tool)

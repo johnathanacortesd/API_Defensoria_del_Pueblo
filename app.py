@@ -61,9 +61,13 @@ from pipeline import (process_dossier, leer_columnas_xlsx, sugerir_columna,
                       renombrar_columnas_xlsx, construir_ai_config_custom,
                       LimiteFilasError, ErrorSheetsAnalizadas,
                       cargar_ids_analizados_desde_sheets)
+from clasificador_ia import clasificar_xlsx, MODELO as MODELO_IA
+
+# Clasificación opcional con IA (tono y subtema con Claude): cliente de la guía.
+CLIENTE_IA = "defensoria"
 
 # Versión visible de la app (se muestra en el encabezado). Actualizar en cada release.
-APP_VERSION = "v1.35"
+APP_VERSION = "v1.37"
 
 # v1.2: cliente fijo de este repo. Se muestra en la pantalla de
 # contraseña y en un aviso permanente tras ingresar, para que las
@@ -452,10 +456,39 @@ def _render_resultados(vista: list, analisis: dict, tiempos: list) -> None:
                              "% del total", format="%.1f%%", min_value=0, max_value=100, color="gray")})
 
 
+def _render_clasificacion(resumen, error) -> None:
+    """Resumen de la clasificación con IA (si se pidió)."""
+    if error:
+        st.warning("⚠️ La clasificación con IA no se completó; el archivo se entrega limpio, "
+                   f"sin clasificar. Detalle: {error}")
+        return
+    if not resumen:
+        return
+    tonos = resumen.get("tonos") or {}
+    total = sum(tonos.values()) or 1
+    st.success("Clasificación con IA: %d notas clasificadas por el modelo, %d tomadas del consolidado, "
+               "%d duplicadas." % (resumen.get("clasificadas_ia", 0), resumen.get("del_consolidado", 0),
+                                   resumen.get("duplicadas_archivo", 0) + resumen.get("duplicadas_consolidado", 0)))
+    st.caption(" · ".join(f"{k} {v} ({100 * v / total:.1f} %)".replace(".", ",", 1)
+                          for k, v in sorted(tonos.items(), key=lambda kv: -kv[1])))
+    with st.expander("Detalle de la clasificación con IA"):
+        if resumen.get("subtemas_nuevos"):
+            st.markdown("**Subtemas nuevos:** " + "; ".join(resumen["subtemas_nuevos"]))
+        if resumen.get("unificados"):
+            st.markdown("**Unificados con otro subtema:** " + "; ".join(
+                f"{u['de']} → {u['a']}" for u in resumen["unificados"]))
+        if resumen.get("duplicadas_consolidado"):
+            st.markdown("**Duplicadas frente al consolidado (mismo Medio y Web Ext):** %d"
+                        % resumen["duplicadas_consolidado"])
+    if resumen.get("dudosos"):
+        st.markdown("**Casos dudosos para revisar (%d)**" % len(resumen["dudosos"]))
+        st.dataframe(pd.DataFrame(resumen["dudosos"]), hide_index=True, use_container_width=True)
+
+
 _EJECUTOR_SHEETS = concurrent.futures.ThreadPoolExecutor(max_workers=2)
 
 
-def run_cleaning_process(df_file, file_meta=None, ai_config=None):
+def run_cleaning_process(df_file, file_meta=None, ai_config=None, clasificacion=None):
     file_meta = file_meta or {}
     file_label = file_meta.get("name", "")
     size_lbl = _fmt_size(file_meta.get("size") or 0)
@@ -502,6 +535,24 @@ def run_cleaning_process(df_file, file_meta=None, ai_config=None):
                 # (incluida la carga de configuración), no solo el pipeline.
                 t_inicio=t_start,
             )
+            # Clasificación opcional con IA sobre el xlsx limpio. Si falla, se
+            # entrega el archivo limpio (sin clasificar) y se avisa.
+            st.session_state["clasificacion_resumen"] = None
+            st.session_state["clasificacion_error"] = None
+            if clasificacion and clasificacion.get("activar"):
+                def on_progress_ia(pct, msg):
+                    on_progress(90 + int(int(pct) * 0.09), msg)
+                try:
+                    clasificado, resumen_ia = clasificar_xlsx(
+                        result["output_data"], CLIENTE_IA,
+                        consolidado_bytes=clasificacion.get("consolidado"),
+                        api_key=clasificacion.get("api_key"),
+                        progreso=on_progress_ia)
+                    result["output_data"] = clasificado
+                    st.session_state["clasificacion_resumen"] = resumen_ia
+                except Exception as exc:
+                    logger.exception("Fallo en la clasificación con IA")
+                    st.session_state["clasificacion_error"] = str(exc)
             paint(100, "Limpieza completada")
             status_widget.update(label="✓ Limpieza completada con éxito", state="complete")
             time.sleep(0.4)
@@ -691,8 +742,8 @@ def main():
                     f1 = st.file_uploader("Dossier", type=["xlsx"], label_visibility="collapsed", key="f1")
 
                     st.markdown('<div class="sec-label">2. Configuración de la limpieza</div>', unsafe_allow_html=True)
-                    st.caption("Solo limpieza y detección de duplicados. Tono y Subtema "
-                               "salen vacíos. La marca, los alias y los voceros se usan para armar el "
+                    st.caption("Limpieza y detección de duplicados. Tono y Subtema "
+                               "salen vacíos, salvo que actives la clasificación con IA (paso 3). La marca, los alias y los voceros se usan para armar el "
                                "Contexto analizado.")
 
                     c_brand, c_alias = st.columns(2)
@@ -739,6 +790,23 @@ def main():
                                  "leer, el proceso se detiene; desmarca esta opción para "
                                  "procesar todas las notas de todas formas.",
                         )
+
+                    st.markdown('<div class="sec-label">3. Clasificación con IA (opcional)</div>', unsafe_allow_html=True)
+                    clasificar_ia_chk = st.checkbox(
+                        "Clasificar tono y subtema con IA (%s)" % MODELO_IA,
+                        value=False,
+                        help="Después de la limpieza, el modelo lee cada nota con la guía del cliente "
+                             "(reglas y ejemplos de referencia) y llena las columnas de tono y subtema"
+                             + (", TIPO y GÉNERO" if CLIENTE_IA == "secretaria" else "")
+                             + ". Usa ANTHROPIC_API_KEY de los secrets y tiene costo por nota.",
+                    )
+                    consolidado_up = st.file_uploader(
+                        "Consolidado del boletín (opcional): para reutilizar los subtemas del día",
+                        type=["xlsx"], key="consolidado_ia",
+                        help="Si lo subes, el mismo hecho lleva el mismo subtema que ya tiene en el "
+                             "consolidado, las notas que ya están allí conservan su clasificación y "
+                             "se marcan como duplicadas las que repiten Medio y Web Ext.",
+                    )
 
                     with st.expander("💾 Perfil de cliente (opcional)"):
                         guardar_chk = st.checkbox(
@@ -831,6 +899,21 @@ def main():
                                 "excluir_analizados": bool(excluir_analizados_chk),
                                 "referencias_sheets": False,
                                 "historial_dir": st.secrets.get("HISTORIAL_DIR"),
+                            }
+                            _api_key_ia = None
+                            if clasificar_ia_chk:
+                                try:
+                                    _api_key_ia = st.secrets.get("ANTHROPIC_API_KEY")
+                                except Exception:
+                                    _api_key_ia = None
+                                if not _api_key_ia:
+                                    st.error("Para clasificar con IA falta ANTHROPIC_API_KEY en los secrets de la app.")
+                                    st.session_state.pop("pending_dossier", None)
+                                    st.stop()
+                            st.session_state["pending_clasificacion"] = {
+                                "activar": bool(clasificar_ia_chk),
+                                "consolidado": consolidado_up.getvalue() if consolidado_up is not None else None,
+                                "api_key": _api_key_ia,
                             }
                             st.session_state["procesando"] = True
                             st.session_state["processing_complete"] = False
@@ -954,7 +1037,7 @@ def main():
             st.markdown(
                 '<div class="success-banner"><div class="success-icon">✓</div>'
                 '<div><div class="success-title">Proceso completado</div>'
-                '<div class="success-sub">El archivo limpio, con duplicados marcados, está listo para descargar (Tono y Subtema vacíos)</div></div></div>',
+                '<div class="success-sub">El archivo limpio, con duplicados marcados, está listo para descargar</div></div></div>',
                 unsafe_allow_html=True
             )
 
@@ -997,6 +1080,9 @@ def main():
                         "Archivo": h.get("archivo", "")} for h in _historial[:30]]),
                         hide_index=True, use_container_width=True)
 
+            _render_clasificacion(st.session_state.get("clasificacion_resumen"),
+                                  st.session_state.get("clasificacion_error"))
+
             _render_resultados(st.session_state.get("vista") or [],
                                st.session_state.get("analisis") or {},
                                st.session_state.get("tiempos") or [])
@@ -1020,8 +1106,9 @@ def main():
         blob = st.session_state.pop("pending_dossier")
         meta = st.session_state.pop("pending_meta", {}) or {}
         ai_cfg = st.session_state.pop("pending_ai_config", None)
+        clas = st.session_state.pop("pending_clasificacion", None)
         try:
-            run_cleaning_process(io.BytesIO(blob), meta, ai_config=ai_cfg)
+            run_cleaning_process(io.BytesIO(blob), meta, ai_config=ai_cfg, clasificacion=clas)
         finally:
             st.session_state["procesando"] = False
         st.rerun()

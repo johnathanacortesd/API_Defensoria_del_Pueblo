@@ -68,6 +68,15 @@ CONFIG = {
             "Foto": {"tono": "Neutro"},
             "Alerta temprana": {},
         },
+        # El subtema fijo «Alerta temprana» va cuando la Defensoría emite la
+        # alerta, y emitirla es una acción propia: Positivo (guía, sección 2).
+        # Si el modelo la deja Neutro, pasa a Positivo; Negativo se respeta
+        # (crítica a la Defensoría por la alerta). Caso real 2026-12-05 4 p.m.:
+        # las 12 notas de la Alerta Temprana 032 de Santa Rosa (Cauca).
+        "neutro_a_positivo": ["Alerta temprana"],
+        # «Alerta temprana» sin la palabra «alerta» en título, texto ni resumen
+        # no puede ser el subtema fijo: se marca para revisar.
+        "exige_palabra": {"Alerta temprana": r"\balertas?\b"},
         "con_tipo_genero": False,
     },
 }
@@ -351,6 +360,7 @@ def clasificar_xlsx(xlsx_bytes: bytes, cliente: str, consolidado_bytes: Optional
             "cpe": _valor(ws, fila, cols, "CPE"),
         })
 
+    textos = {p["fila"]: " ".join((p["titulo"], p["texto"], p["resumen"])) for p in pendientes}
     tool = _herramienta_clasificar(cfg)
     total_lotes = max(1, -(-len(pendientes) // tam_lote))
     nuevos = OrderedDict()
@@ -437,6 +447,12 @@ def clasificar_xlsx(xlsx_bytes: bytes, cliente: str, consolidado_bytes: Optional
         if fijo:
             for k, v in fijo.items():
                 r[k] = v
+        if r["subtema"] in cfg.get("neutro_a_positivo", ()) and r["tono"] == "Neutro":
+            r["tono"] = "Positivo"
+        palabra = cfg.get("exige_palabra", {}).get(r["subtema"])
+        if palabra and not re.search(palabra, textos.get(fila, ""), re.I):
+            r["dudoso"] = True
+            r["motivo"] = (r.get("motivo", "") + f" «{r['subtema']}» sin esa mención en la nota.").strip()
         if r["tono"] not in cfg["tonos"]:
             r["dudoso"], r["motivo"] = True, (r.get("motivo", "") + " Tono no válido.").strip()
         if cfg["con_tipo_genero"]:

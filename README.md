@@ -5,6 +5,20 @@ con una función nueva en la **v1.0**: **Resumen para informe** a partir de
 un xlsx corregido.
 
 
+### v1.39 — Precisión de tono y subtema: correcciones del dossier del 5 de diciembre (4 p.m.) (2026-12-05)
+
+- `guia_clasificacion.md`: casos reales del boletín de las 4 p.m. como
+  ejemplos de referencia: la misma Alerta Temprana nombrada sin la expresión,
+  jornadas e informes propios, medidas cautelares (Santurbán), el sistema de
+  información sobre violencia contra periodistas, el Ejército que actúa por
+  alertas antiguas, la alerta citada como fuente de un dato, cifras usadas en
+  notas ajenas, defensorías de otros países y la Defensoría en un listado
+  junto a otras entidades. Tres errores nuevos que no hay que repetir.
+- `clasificador_ia`: el subtema fijo «Alerta temprana» va como Positivo
+  (si el modelo lo deja Neutro, pasa a Positivo; Negativo se respeta) y se
+  marca como dudoso si la nota no dice «alerta». Sin TIPO ni GÉNERO.
+- `tests/test_v139_correcciones_dossier_20261205.py`.
+
 ### v1.38 — Clasificación con IA: salidas estructuradas (2026-12-04)
 
 - Corrige el error 400 «tool_choice: type "tool" and "any" are not supported

@@ -9,6 +9,7 @@ Cuentan como la Defensoría:
 - DP (como sigla aislada);
 - Iris Marín Ortiz, Iris Marín, la defensora;
 - Alerta(s) Temprana(s).
+- No cuentan las defensorías de otros países (Perú, Venezuela, Ecuador…) ni palabras parecidas como "defensores" o "defensoras" de algo: no son el cliente (ejemplo 26b).
 - **Regla Foto:** si la única mención es un crédito de imagen ("Foto: Defensoría del Pueblo"), la nota va como **Neutro / Foto**.
 
 ## 2. Tono (sobre la Defensoría, NO sobre toda la noticia)
@@ -24,6 +25,8 @@ Cuentan como la Defensoría:
   - alguien le pide intervenir;
   - un titular "relacionado";
   - la nota se centra en la respuesta de otra entidad a la Defensoría.
+  - otra entidad actúa "en atención a" una alerta suya, o la alerta solo es la fuente de un dato;
+  - aparece en un listado junto a otras entidades.
 - **Negativo:** críticas, cuestionamientos o señalamientos de omisión contra la Defensoría o sus voceros (por ejemplo, "entidad que tampoco colaboró").
 - Si la nota mezcla una acción con una crítica explícita, va como Neutro.
 
@@ -44,6 +47,7 @@ Casos reales de consolidados ya revisados. Antes de clasificar, compara cada not
 2. "La Defensoría del Pueblo calificó como un 'avance de la justicia' la captura del exgobernador del Magdalena, Carlos Caicedo Omar, en España…" → **Positivo / Pronunciamiento por captura de Carlos Caicedo**.
 3. "La Defensoría del Pueblo pidió a la Fiscalía investigar 'con celeridad'." (antecedente de las denuncias contra Caicedo) → **Positivo / Investigación de denuncias contra Carlos Caicedo**. Es otro hecho de la Defensoría (la petición anterior), no el pronunciamiento por la captura.
 4. "En septiembre de 2022, mediante la Alerta Temprana 027-2022, identificó el peligro de que estructuras criminales utilizaran a niños…" → **Positivo / Alerta temprana**. Aparece la expresión "alerta temprana", así que va el subtema fijo.
+4a. "La Defensoría advirtió que niños, niñas, adolescentes y jóvenes enfrentan posibles escenarios de reclutamiento… formuló 17 recomendaciones…" (nota de TV sobre la Alerta Temprana de Inminencia 032 de 2026 para Santa Rosa, Cauca) → **Positivo / Alerta temprana**. La nota no dice "alerta temprana", pero es la misma alerta que las demás notas del día nombran así: el mismo hecho lleva el mismo subtema.
 5. "La Defensoría del Pueblo hizo un llamado urgente al Gobierno Nacional… para atender el deterioro de la situación humanitaria en Arenal…" → **Positivo / Advertencias por crisis humanitaria en sur de Bolívar**. Es una advertencia sin la expresión "alerta temprana".
 6. "Otra vez, como ya lo había advertido la Defensoría del Pueblo, presuntos integrantes del Eln habrían lanzado explosivos con drones…" → **Positivo / Advertencias por drones en Bolívar**. Que la nota recuerde que "ya lo había advertido" también cuenta como Positivo.
 7. "Desde 2024, la Defensoría del Pueblo ha alertado sobre el avance de esa estructura armada ilegal en El Cerrito…" → **Positivo / Advertencias por violencia en El Cerrito**.
@@ -53,6 +57,10 @@ Casos reales de consolidados ya revisados. Antes de clasificar, compara cada not
 11. "La Personería de Neiva, la Procuraduría Ambiental y la Defensoría del Pueblo acudieron a la justicia para exigir que Enel actualice los planes de riesgo…" → **Positivo / Acción judicial contra Enel por represas**.
 12. "La Defensoría advirtió que las facultades de inspección… no pueden convertirse en mecanismos de presión sobre los medios de comunicación." → **Positivo / Visita de Supersociedades a La Silla Vacía**. Defiende la libertad de prensa.
 13. "Son 'los 11 de Jericó', un caso por el que la Defensoría del Pueblo y… la ONU… pidieron garantías." → **Positivo / Garantías para los 11 de Jericó**.
+13a. "La Defensoría del Pueblo lideró una jornada integral de salud en la Estación de Policía de Maicao, La Guajira, donde permanecen 152 personas privadas de la libertad…" → **Positivo / Jornada de salud en estación policial de Maicao**. Es una acción propia en terreno: jornadas, atención a comunidades y acompañamiento van como Positivo.
+13b. "El monitoreo mensual de la Defensoría del Pueblo sobre las dinámicas de movilidad humana en Colombia registró, durante octubre de 2026, 15 eventos de confinamiento…" → **Positivo / Informe sobre desplazamiento y confinamiento**. Es su propio informe. Compáralo con el ejemplo 26a.
+13c. "La Defensoría del Pueblo presentó una solicitud de medidas cautelares para la 'protección urgente' de Santurbán, ante el Tribunal Administrativo de Santander." → **Positivo / Medidas cautelares para proteger Santurbán**. Acude a la justicia, aunque la nota trate de un operativo contra la minería.
+13d. "…el Sistema de Información sobre Violencia contra Periodistas en Colombia, presentado el 30 de noviembre por la Defensoría del Pueblo." (perfil de una periodista) → **Positivo / Sistema de información sobre violencia contra periodistas**. Es una herramienta propia, aunque la nota sea un perfil.
 
 **Mención referencial: Neutro**
 14. "La Superintendencia de Sociedades respondió formalmente a la Defensoría del Pueblo sobre la visita administrativa…" → **Neutro / Visita de Supersociedades a La Silla Vacía**. Es el mismo hecho del ejemplo 12, pero la nota se centra en la respuesta de otra entidad. El subtema es el mismo aunque el tono cambie.
@@ -65,9 +73,14 @@ Casos reales de consolidados ya revisados. Antes de clasificar, compara cada not
 21. "…instó al Gobierno Nacional, a la Defensoría del Pueblo y al Ministerio Público a intervenir de manera inmediata." → **Neutro / Desplazamiento en Pilizá tras asesinato**. Alguien le pide intervenir.
 22. "La familia espera que un abogado de oficio de la Defensoría del Pueblo asuma el caso…" → **Neutro / Joven detenido por presunta suplantación de identidad**.
 23. "…que las alertas tempranas emitidas por la Defensoría del Pueblo sean incorporadas obligatoriamente en los estudios de seguridad de los periodistas." → **Neutro / Corte ordena a UNP incluir sus alertas tempranas**. **No** va como "Alerta temprana": la protagonista es la Corte y la Defensoría no emite ninguna alerta.
+23a. "En atención a los riesgos advertidos en las alertas tempranas N.º 023-2024 y 001-2025, emitidas por la Defensoría del Pueblo, tropas… del Ejército Nacional… desarrollaron una operación militar…" → **Neutro / Operación del Ejército contra drones en Caquetá**. **No** va como "Alerta temprana": el protagonista es el Ejército y las alertas son un antecedente de años anteriores, como en el ejemplo 23.
+23b. "Según informes de inteligencia del Ejército y las alertas tempranas de la Defensoría del Pueblo, la Serranía de San Lucas concentra una de las mayores reservas auríferas del país…" → **Neutro / Confrontación armada en el sur de Bolívar**. La alerta solo es la fuente de un dato. En cambio, "La Defensoría del Pueblo advirtió sobre esa situación del orden público" en una nota del mismo hecho va como Positivo con el mismo subtema (ejemplo 6).
 24. "La defensora del Pueblo, Iris Marín Ortiz, coincidió en que los grupos armados van varios pasos por delante del Estado…" → **Neutro / Debate sobre paz y seguridad en territorios**. Es la opinión de la defensora en un foro, no una acción propia.
 25. "Defensoría del Pueblo registra 162 casos de reclutamiento de menores en Colombia durante el 2026" (titular relacionado dentro de una nota sobre un ataque en Condoto) → **Neutro / Ataque con drones en Condoto**.
 26. "…para mediar en medio de la guerra entre bandas criminales. Defensoría del Pueblo regional Pacífico. Fundación PARES." (lista de fuentes en TV) → **Neutro / Mediación de la Iglesia en Buenaventura**.
+26a. "La Defensoría del Pueblo informó que, entre enero y agosto de 2026, 23.931 personas fueron afectadas por desplazamientos forzados masivos…" (nota sobre la respuesta de Petro a Abelardo de la Espriella) → **Neutro / Respuesta de Petro a Abelardo de la Espriella**. Es una cifra suya usada como dato en una nota sobre otro tema. Compáralo con el ejemplo 13b.
+26b. "Ante el aumento de los casos, la Defensoría del Pueblo de ese país pidió intensificar las jornadas de vacunación…" (dengue en Perú) → **Neutro / Casos de dengue en Perú**, con dudoso=true. La Defensoría de otro país (Perú, Venezuela, Ecuador…) no es el cliente, aunque haga una acción. Lo mismo con "la defensora del Pueblo, Egleé González" en una nota sobre Venezuela: no es Iris Marín.
+26c. "Entre las entidades con mayores incrementos están la Agencia Nacional de Tierras…; la Defensoría del Pueblo, con 330,1 %, y el ICBF…" (Observatorio Fiscal sobre la reforma tributaria) → **Neutro / Crítica del Observatorio Fiscal a reforma tributaria**, con dudoso=true. La nombra en un listado junto a otras entidades y la crítica va contra la reforma, no contra la Defensoría.
 
 **Crítica a la Defensoría: Negativo**
 27. En los consolidados revisados no hubo un caso claro. Guíate por la regla: va Negativo si se le reprocha omisión o se cuestiona su actuación ("entidad que tampoco colaboró", "la Defensoría guardó silencio"). Si la nota solo la nombra junto a otras entidades, va Neutro.
@@ -76,3 +89,6 @@ Casos reales de consolidados ya revisados. Antes de clasificar, compara cada not
 - Dos subtemas para el mismo hecho porque cambió el tono, por ejemplo "Críticas a inspección de La Silla Vacía" junto a "Visita de Supersociedades a La Silla Vacía". El subtema es el hecho; el tono va aparte (ejemplos 12 y 14).
 - Poner "Alerta temprana" cuando la expresión aparece pero la Defensoría no emite la alerta (ejemplo 23).
 - Subtemas que repiten "Defensoría": basta con "Advertencias por drones en Bolívar".
+- Partir la misma alerta en varios subtemas. Todas las notas de la Alerta Temprana 032 de 2026 para Santa Rosa, Cauca (las que dicen "alerta temprana", "alerta de inminencia" o solo "alertó sobre riesgos") van como "Alerta temprana" (ejemplo 4a).
+- Poner "Alerta temprana" cuando otra entidad actúa por una alerta antigua o la alerta es solo la fuente de un dato (ejemplos 23a y 23b).
+- Tomar como la marca palabras parecidas que no lo son: "defensores del narcotráfico", "defensores ambientales" o "defensoras de derechos" no son la Defensoría. Si la nota no la nombra de otra forma, la mención no cuenta.

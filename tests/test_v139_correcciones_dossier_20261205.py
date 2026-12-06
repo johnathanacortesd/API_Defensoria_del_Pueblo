@@ -64,7 +64,7 @@ def test_guia_trae_los_casos_del_dia():
                       "Informe sobre desplazamiento y confinamiento",
                       "Medidas cautelares para proteger Santurbán",
                       "Sistema de información sobre violencia contra periodistas",
-                      "Operación del Ejército contra drones en Caquetá",
+                      "alertas tempranas 023 de 2024 y 001 de 2025",
                       "la alerta solo es la fuente de un dato",
                       "Respuesta de Petro a Abelardo de la Espriella",
                       "Defensoría del Pueblo de ese país",

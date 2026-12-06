@@ -88,6 +88,120 @@ def inicio_texto(texto) -> str:
     return t
 
 
+# v1.40: columna «texto» con las menciones del cliente tomadas del
+# «Resumen - Aclaracion» (guía de revisión del dossier de la Defensoría):
+# las oraciones que nombran a la marca, sus alias o sus voceros, unidas con
+# « […] », hasta unos 1.500 caracteres. Se suma la oración vecina cuando el
+# sentido depende de ella («La entidad…», «Ella…», «Además…»). Si el resumen
+# tiene menos de 600 caracteres, se usa completo.
+TEXTO_MAX_CARACTERES = 1500
+TEXTO_RESUMEN_COMPLETO = 600
+TEXTO_SEPARADOR = " […] "
+# v1.41: mención única más corta que esto suma la oración anterior.
+TEXTO_MENCION_CORTA = 150
+# Menciones de la Defensoría que no son alias literales del perfil.
+PATRONES_MENCION_EXTRA = (
+    r"defensor(?:a|es|as)?\s+(?:delegad[oa]s?|regional(?:es)?)",
+    r"defensor[ií]as?\s+(?:delegadas?|regionales?)",
+    r"\bla\s+defensora\b",
+    r"\balertas?\s+tempranas?\b",
+)
+_DEP_SIGUIENTE = re.compile(
+    r"^(?:la entidad|el organismo|ella|seg[uú]n la entidad|para la entidad|"
+    r"de acuerdo con (?:el organismo|la entidad)|finalmente, la entidad|en dicho momento, la entidad|"
+    r"adem[aá]s, la entidad|la defensora|(?:en )?la alerta|(?:en )?la advertencia|el documento)\b", re.I)
+# v1.41: «La institución…» ya no entra como vecina: en las notas del
+# 2026-12-06 (62395053, 62393880, 62395394, 62395045) era el Ejército.
+# Solo los pronombres obligan a sumar la oración anterior («Ella…»,
+# «Esto…»); «Además» o «Asimismo» no, porque arrastraban rellenos.
+_DEP_ANTERIOR = re.compile(r"^(?:ella|esto|dicha|dicho)\b", re.I)
+# Rellenos de la página que nunca entran al texto como oración vecina.
+_RELLENO = re.compile(r"^(?:le pued\s*e\s*interesar|tambi[eé]n le puede|lea tambi[eé]n|vea tambi[eé]n|"
+                      r"siga leyendo|relacionad[oa]s?|ap[oó]yanos|suscr[ií]bete)", re.I)
+_CREDITO = re.compile(r"^(?:fotos?|cr[eé]dito|imagen|fuente)\s*:", re.I)
+
+
+def _sin_tildes(t: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", t) if unicodedata.category(c) != "Mn")
+
+
+def patron_menciones(brand: str = "", aliases=(), voceros=()):
+    """Regex (sin mayúsculas ni tildes) de la marca, alias y voceros. Una
+    sigla de dos o tres letras («DP») solo cuenta aislada y en mayúsculas."""
+    partes, siglas = [], []
+    for n in [brand, *(aliases or ()), *(voceros or ())]:
+        n = " ".join(str(n or "").split())
+        if not n:
+            continue
+        if n.isupper() and len(n) <= 3:
+            siglas.append(re.escape(n))
+            continue
+        partes.append(r"\b" + r"\s+".join(re.escape(_sin_tildes(w).lower()) for w in n.split()) + r"\b")
+    partes += [_sin_tildes(p) for p in PATRONES_MENCION_EXTRA]
+    general = re.compile("|".join(partes)) if partes else None
+    sigla = re.compile(r"(?<![\w.])(?:" + "|".join(siglas) + r")(?![\w.])") if siglas else None
+
+    def buscar(texto: str) -> bool:
+        t = str(texto or "")
+        if general and general.search(_sin_tildes(t).lower()):
+            return True
+        return bool(sigla and sigla.search(t))
+    return buscar
+
+
+def texto_menciones(resumen: str, titulo: str = "", brand: str = "", aliases=(), voceros=(),
+                    maximo: int = TEXTO_MAX_CARACTERES) -> str:
+    """Oraciones del «Resumen - Aclaracion» que mencionan al cliente.
+    Devuelve '' si el resumen no lo menciona (la app usa entonces el
+    cálculo anterior, desde Contexto analizado)."""
+    res = " ".join(str(resumen or "").split())
+    tit = " ".join(str(titulo or "").split())
+    if tit and res.startswith(tit):
+        res = res[len(tit):].strip()
+    if not res:
+        return ""
+    menciona = patron_menciones(brand, aliases, voceros)
+    if len(res) < TEXTO_RESUMEN_COMPLETO:
+        return res
+    oraciones = _oraciones(res)
+    hits = [i for i, o in enumerate(oraciones) if menciona(o)]
+    if not hits:
+        return ""
+    # Créditos sueltos («Foto: Defensoría.») fuera si hay otras menciones.
+    # Lo mismo con una lista de fuentes («Comisión de la Verdad · Defensoría
+    # del Pueblo, vía El Espectador · UNODC…»).
+    reales = [i for i in hits if not _CREDITO.match(oraciones[i]) and oraciones[i].count("·") < 2]
+    if reales:
+        hits = reales
+    elegidas = set(hits)
+    for i in hits:
+        if i > 0 and _DEP_ANTERIOR.match(oraciones[i]) and not _RELLENO.match(oraciones[i - 1]):
+            elegidas.add(i - 1)
+        # La oración vecina que se refiere a la entidad sin nombrarla
+        # («La entidad señaló…», «En la alerta se señala…») entra, esté antes
+        # o después de la mención.
+        for j in (i - 1, i + 1):
+            if 0 <= j < len(oraciones) and _DEP_SIGUIENTE.match(oraciones[j]):
+                elegidas.add(j)
+    # Una sola mención corta («La Alcaldía y la Defensoría atienden a las
+    # familias.») no se entiende sola: entra la oración anterior.
+    if len(elegidas) == 1 and len(oraciones[hits[0]]) < TEXTO_MENCION_CORTA and hits[0] > 0 \
+            and not _RELLENO.match(oraciones[hits[0] - 1]):
+        elegidas.add(hits[0] - 1)
+    partes, vistas = [], set()
+    for i in sorted(elegidas):
+        o = oraciones[i]
+        if o in vistas:
+            continue
+        vistas.add(o)
+        candidato = TEXTO_SEPARADOR.join(partes + [o])
+        if partes and len(candidato) > maximo:
+            break
+        partes.append(o)
+    return TEXTO_SEPARADOR.join(partes)
+
+
 def texto_con_minimo(texto: str, resumen: str, titulo: str = "",
                      minimo: int = TEXTO_MIN_PALABRAS) -> str:
     """Columna «texto» con más de 15 palabras (v1.30, pedido del usuario).
@@ -367,9 +481,12 @@ BOLETIN_COLUMNAS = [
     "ID Noticia", "Fecha", "Medio", "Región", "Tipo de Medio",
     "Sección - Programa", "Título", "Duración - Nro. Caracteres",
     "CPE", "Audiencia", "Tier", "Tono_IA", "Subtema_IA", "TIPO", "GÉNERO",
-    "Link Nota", "texto", "Link (Streaming - Imagen)", "Link Ext",
+    # v1.40: «Resumen - Aclaracion» y «texto» intercambian su lugar
+    # (pedido del usuario 2026-12-05): el resumen va después de Link Nota y
+    # el texto donde estaba el resumen.
+    "Link Nota", "Resumen - Aclaracion", "Link (Streaming - Imagen)", "Link Ext",
     "FECHA INFORME", "HORA B",
-    "ID duplicada", "Contexto analizado", "Resumen - Aclaracion", "Audio",
+    "ID duplicada", "Contexto analizado", "texto", "Audio",
     "Web Ext"
 ]
 
@@ -1699,6 +1816,15 @@ def _write_xlsx_rows(ws, rows, km, n, step, progress, fmt_link, fmt_plain_hlink,
             # fórmula =ESPACIOS(SUSTITUIR(Contexto; Título; "")) de v4.55.
             # Sin "Contexto analizado" (modo sin IA) queda vacía.
             if h == "texto":
+                # v1.40: primero, las menciones del cliente en el Resumen -
+                # Aclaracion (ya limpio y decodificado). Si el resumen no lo
+                # menciona, se usa el cálculo anterior desde Contexto analizado.
+                marca_cfg = row.get("_marca_cfg")
+                tm = texto_menciones(row.get("Resumen - Aclaracion") or "",
+                                     str(row.get("Título") or ""), *marca_cfg) if marca_cfg else ""
+                if tm:
+                    ws.write_string(excel_row, cidx, inicio_texto(tm))
+                    continue
                 if "Título" in cols and CONTEXTO_ANALIZADO_COL in cols:
                     ctx_v = row.get(CONTEXTO_ANALIZADO_COL) or ""
                     tit_v = row.get("Título") or ""
@@ -1891,6 +2017,11 @@ def preparar_contexto_sin_ia(rows, ai_config: Optional[dict] = None):
     cfg = ai_config or {}
     brand = (cfg.get("brand") or "").strip()
     if brand:
+        # v1.40: la marca, alias y voceros viajan con cada fila para armar
+        # la columna «texto» desde el Resumen - Aclaracion al escribir.
+        marca_cfg = (brand, tuple(cfg.get("aliases") or ()), tuple(cfg.get("voceros") or ()))
+        for row in rows:
+            row["_marca_cfg"] = marca_cfg
         return contexto_sin_ia(rows, KEY_MAP, brand,
                                aliases=cfg.get("aliases") or [],
                                voceros=cfg.get("voceros") or [])

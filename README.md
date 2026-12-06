@@ -5,6 +5,16 @@ con una función nueva en la **v1.0**: **Resumen para informe** a partir de
 un xlsx corregido.
 
 
+### v1.41 — Ajustes al «texto» con el dossier del 6 de diciembre (2026-12-06)
+
+- «La institución…» ya no entra como oración vecina: en las notas del
+  Ejército en Casanare (62395053, 62393880, 62395394, 62395045) no era la
+  Defensoría.
+- Si la única mención es corta (menos de 150 caracteres), entra la oración
+  anterior para que se entienda (12040141: «La Alcaldía y la Defensoría
+  atienden a las familias» sin decir que era en Yarumal).
+- Incluye la v1.40, que no alcanzó a entrar en el PR #18.
+
 ### v1.40 — «texto» desde las menciones del Resumen - Aclaracion; columnas intercambiadas (2026-12-05)
 
 - La columna **texto** se arma con las oraciones del **Resumen - Aclaracion**

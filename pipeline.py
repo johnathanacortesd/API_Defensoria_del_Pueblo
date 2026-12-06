@@ -97,6 +97,8 @@ def inicio_texto(texto) -> str:
 TEXTO_MAX_CARACTERES = 1500
 TEXTO_RESUMEN_COMPLETO = 600
 TEXTO_SEPARADOR = " […] "
+# v1.41: mención única más corta que esto suma la oración anterior.
+TEXTO_MENCION_CORTA = 150
 # Menciones de la Defensoría que no son alias literales del perfil.
 PATRONES_MENCION_EXTRA = (
     r"defensor(?:a|es|as)?\s+(?:delegad[oa]s?|regional(?:es)?)",
@@ -105,9 +107,11 @@ PATRONES_MENCION_EXTRA = (
     r"\balertas?\s+tempranas?\b",
 )
 _DEP_SIGUIENTE = re.compile(
-    r"^(?:la entidad|el organismo|la instituci[oó]n|ella|seg[uú]n la entidad|para la entidad|"
+    r"^(?:la entidad|el organismo|ella|seg[uú]n la entidad|para la entidad|"
     r"de acuerdo con (?:el organismo|la entidad)|finalmente, la entidad|en dicho momento, la entidad|"
     r"adem[aá]s, la entidad|la defensora|(?:en )?la alerta|(?:en )?la advertencia|el documento)\b", re.I)
+# v1.41: «La institución…» ya no entra como vecina: en las notas del
+# 2026-12-06 (62395053, 62393880, 62395394, 62395045) era el Ejército.
 # Solo los pronombres obligan a sumar la oración anterior («Ella…»,
 # «Esto…»); «Además» o «Asimismo» no, porque arrastraban rellenos.
 _DEP_ANTERIOR = re.compile(r"^(?:ella|esto|dicha|dicho)\b", re.I)
@@ -180,6 +184,11 @@ def texto_menciones(resumen: str, titulo: str = "", brand: str = "", aliases=(),
         for j in (i - 1, i + 1):
             if 0 <= j < len(oraciones) and _DEP_SIGUIENTE.match(oraciones[j]):
                 elegidas.add(j)
+    # Una sola mención corta («La Alcaldía y la Defensoría atienden a las
+    # familias.») no se entiende sola: entra la oración anterior.
+    if len(elegidas) == 1 and len(oraciones[hits[0]]) < TEXTO_MENCION_CORTA and hits[0] > 0 \
+            and not _RELLENO.match(oraciones[hits[0] - 1]):
+        elegidas.add(hits[0] - 1)
     partes, vistas = [], set()
     for i in sorted(elegidas):
         o = oraciones[i]

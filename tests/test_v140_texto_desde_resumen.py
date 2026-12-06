@@ -65,10 +65,11 @@ def test_relleno_de_la_pagina_no_entra():
 
 def test_credito_y_lista_de_fuentes_fuera_si_hay_otra_mencion():
     # 62372331: lista de fuentes al final.
-    res = (RELLENO + "Según la Defensoría del Pueblo, el EMC fue responsable del 47,1 % de los casos. "
+    res = (RELLENO + "Según la Defensoría del Pueblo, el Estado Mayor Central de las disidencias fue responsable del 47,1 % de los casos de reclutamiento registrados en 2025 en el país. "
            + RELLENO + "Fuentes: Comisión de la Verdad · Defensoría del Pueblo, vía El Espectador · UNODC. "
            "Foto: Defensoría.")
-    assert _t(res) == "Según la Defensoría del Pueblo, el EMC fue responsable del 47,1 % de los casos."
+    assert _t(res) == ("Según la Defensoría del Pueblo, el Estado Mayor Central de las disidencias fue responsable "
+                      "del 47,1 % de los casos de reclutamiento registrados en 2025 en el país.")
 
 
 def test_maximo_unos_1500_caracteres():
@@ -78,8 +79,8 @@ def test_maximo_unos_1500_caracteres():
 
 
 def test_sin_tildes_ni_mayusculas():
-    res = RELLENO + "La DEFENSORIA DEL PUEBLO rechazó el ataque. " + RELLENO
-    assert _t(res) == "La DEFENSORIA DEL PUEBLO rechazó el ataque."
+    o = "La DEFENSORIA DEL PUEBLO rechazó el ataque contra la caravana humanitaria y pidió garantías inmediatas para las comunidades campesinas e indígenas de la zona rural del municipio."
+    assert _t(RELLENO + o + " " + RELLENO) == o
 
 
 def test_app_de_punta_a_punta_texto_desde_el_resumen():
@@ -110,3 +111,19 @@ def test_app_de_punta_a_punta_texto_desde_el_resumen():
     assert fila["texto"] == ("La Defensoría del Pueblo emitió la Alerta Temprana 032 de 2026 para Santa Rosa. […] "
                              "La entidad formuló 17 recomendaciones a las autoridades.")
     assert filas[0].index("Resumen - Aclaracion") == filas[0].index("Link Nota") + 1
+
+
+def test_v141_mencion_unica_corta_suma_la_anterior():
+    # 12040141 (Telemedellín): la mención sola no dice dónde.
+    res = (RELLENO + "Más de 500 personas salieron desplazadas de sus viviendas en Yarumal. "
+           "La Alcaldía y la Defensoría del Pueblo atienden a las familias. " + RELLENO)
+    assert _t(res) == ("Más de 500 personas salieron desplazadas de sus viviendas en Yarumal. […] "
+                       "La Alcaldía y la Defensoría del Pueblo atienden a las familias.")
+
+
+def test_v141_la_institucion_no_entra_como_vecina():
+    # 62395053: «La institución…» era el Ejército.
+    o = ("La situación de seguridad en esta zona ya había sido advertida previamente por la Defensoría del "
+         "Pueblo, que señaló los riesgos por la disputa entre el ELN y las disidencias.")
+    res = RELLENO + "La institución confirmó que acompañará a los familiares de los soldados. " + o + " " + RELLENO
+    assert _t(res) == o

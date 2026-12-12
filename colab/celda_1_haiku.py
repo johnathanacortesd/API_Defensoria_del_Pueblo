@@ -1433,15 +1433,6 @@ def _procesar_noticias(config: dict):
     filas_unicas = [r for r in rows if not r.get("is_duplicate")]
     conteo_tonos = Counter(r.get("Tono_IA", "Neutro") for r in filas_unicas)
     conteo_subtemas = Counter(r.get("Subtema_IA", "") for r in filas_unicas if r.get("Subtema_IA") and r.get("Subtema_IA") != "-")
-    muestra = [{
-        "id": str(r.get("ID Noticia") or ""),
-        "medio": str(r.get("Medio") or "")[:34],
-        "region": str(r.get("Región") or "N/A")[:20],
-        "titulo": str(r.get("Título") or "")[:105],
-        "tono": str(r.get("Tono_IA") or ""),
-        "tema": str(r.get("Tema_IA") or "") if incluir_tema_export else "",
-        "subtema": str(r.get("Subtema_IA") or ""),
-    } for r in rows[:300]]
 
     duracion = time.time() - t0
     dur_txt = f"{int(duracion // 60):02d}:{int(duracion % 60):02d}"
@@ -1454,8 +1445,7 @@ def _procesar_noticias(config: dict):
         "incluir_tema": incluir_tema_export, "duracion": dur_txt, "modelo_usado": modelo_usado,
         "costo": motor_resumen_costo(), "avisos": list(_ESTADO["avisos"]), "consistencia": consistencia_txt,
         "tonos": {k: conteo_tonos.get(k, 0) for k in ("Positivo", "Neutro", "Negativo")},
-        "top_temas": [{"tema": k, "cantidad": v} for k, v in conteo_subtemas.most_common(30)],
-        "muestra": muestra,
+        "top_temas": [{"tema": k, "cantidad": v} for k, v in conteo_subtemas.most_common(12)],
     }
 
 
@@ -1858,21 +1848,21 @@ _PLANTILLA_HTML = r"""
     --neu-bg: #f1f5f9; --neg: #dc2626; --neg-bg: #fef2f2; --warn: #b45309; --warn-bg: #fffbeb; --radius: 16px;
   }
   * { box-sizing: border-box; font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; }
-  body { margin: 0; padding: 18px; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+  body { margin: 0; padding: 10px; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
   .wrap { max-width: 1040px; margin: 0 auto; }
 
-  .hero { background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #0f766e 100%); color: #fff; border-radius: 20px;
-    padding: 24px 28px 18px; margin-bottom: 18px; box-shadow: 0 12px 28px rgba(15,23,42,.14); }
-  .hero-top { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 14px; }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #0f766e 100%); color: #fff; border-radius: 16px;
+    padding: 12px 18px; margin-bottom: 10px; box-shadow: 0 8px 20px rgba(15,23,42,.12); }
+  .hero-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
   .hero-eyebrow { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase;
-    letter-spacing: .1em; background: rgba(255,255,255,.14); padding: 4px 10px; border-radius: 999px; margin-bottom: 8px; }
-  .hero h1 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.02em; color: #FFFFFF !important; }
-  .hero p { margin: 6px 0 0; font-size: 13px; color: rgba(255,255,255,.82); max-width: 650px; line-height: 1.45; }
-  .badges { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-  .badge { font-size: 11.5px; font-weight: 600; padding: 6px 12px; border-radius: 999px; white-space: nowrap; }
+    letter-spacing: .1em; background: rgba(255,255,255,.14); padding: 3px 9px; border-radius: 999px; margin-bottom: 5px; }
+  .hero h1 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -.02em; color: #FFFFFF !important; }
+  .hero p { margin: 4px 0 0; font-size: 12px; color: rgba(255,255,255,.78); line-height: 1.4; }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; }
+  .badge { font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
   .badge-ok { background: rgba(16,185,129,.22); color: #d1fae5; border: 1px solid rgba(110,231,183,.4); }
   .badge-warn { background: rgba(245,158,11,.25); color: #fef3c7; border: 1px solid rgba(252,211,77,.45); }
-  .motor { margin-top: 14px; background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.18); border-radius: 12px; padding: 9px 13px; }
+  .motor { margin-top: 8px; background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.18); border-radius: 10px; padding: 6px 11px; }
   .motor-line { display: flex; align-items: center; gap: 9px; font-size: 12.5px; font-weight: 600; color: #e2e8f0; }
   .motor-dot { width: 9px; height: 9px; border-radius: 50%; background: #fbbf24; flex-shrink: 0; animation: pulseW 1.4s infinite; }
   .motor-dot.ok { background: #34d399; animation: none; }
@@ -1883,130 +1873,122 @@ _PLANTILLA_HTML = r"""
   .motor-bar.indet div { width: 35% !important; animation: indet 1.3s ease-in-out infinite; }
   @keyframes indet { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
 
-  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   @media (max-width: 780px) { .grid-2 { grid-template-columns: 1fr; } .badges { align-items: flex-start; } }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 22px;
-    margin-bottom: 16px; box-shadow: 0 2px 8px rgba(15,23,42,.03); }
-  .step-hdr { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
-  .step-num { width: 28px; height: 28px; border-radius: 9px; background: var(--brand-soft); color: var(--brand); font-weight: 800;
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 13px 16px;
+    margin-bottom: 10px; box-shadow: 0 2px 8px rgba(15,23,42,.03); }
+  .step-hdr { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; }
+  .step-num { width: 24px; height: 24px; border-radius: 8px; background: var(--brand-soft); color: var(--brand); font-weight: 800;
     font-size: 13px; display: flex; align-items: center; justify-content: center; border: 1px solid #bfdbfe; flex-shrink: 0; }
-  .step-hdr h2 { margin: 0; font-size: 15.5px; font-weight: 700; color: var(--text); }
-  .step-hdr span { font-size: 12px; color: var(--muted); display: block; margin-top: 1px; }
+  .step-hdr h2 { margin: 0; font-size: 14px; font-weight: 700; color: var(--text); }
+  .step-hdr span { font-size: 11.5px; color: var(--muted); margin-left: 6px; font-weight: 500; }
 
-  .dropzone { border: 2px dashed var(--border-strong); border-radius: 14px; padding: 22px 16px; text-align: center; cursor: pointer;
+  .dropzone { border: 2px dashed var(--border-strong); border-radius: 12px; padding: 12px 12px; text-align: center; cursor: pointer;
     background: var(--surface-2); transition: all .18s ease; }
   .dropzone:hover, .dropzone.dragover { border-color: var(--brand); background: var(--brand-soft); }
-  .dz-icon { font-size: 26px; margin-bottom: 4px; }
+  .dz-icon { font-size: 20px; margin-bottom: 2px; }
   .dz-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
   .dz-title strong { color: var(--brand); }
   .dz-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
-  .file-pill { display: none; margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: var(--pos-bg);
+  .file-pill { display: none; margin-top: 8px; padding: 6px 10px; border-radius: 10px; background: var(--pos-bg);
     border: 1px solid #a7f3d0; color: var(--pos); font-size: 12.5px; font-weight: 600; }
 
-  .mode-group { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
-  .mode-opt { border: 1.5px solid var(--border); border-radius: 11px; padding: 10px 12px; cursor: pointer; background: var(--surface-2); transition: all .15s; }
+  .mode-group { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .mode-opt { border: 1.5px solid var(--border); border-radius: 10px; padding: 7px 10px; cursor: pointer; background: var(--surface-2); transition: all .15s; }
   .mode-opt.selected { border-color: var(--brand); background: var(--brand-soft); }
   .mode-opt .m-title { font-size: 12.5px; font-weight: 700; color: var(--text); }
-  .mode-opt .m-desc { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.35; }
+  .mode-opt .m-desc { font-size: 10.5px; color: var(--muted); margin-top: 2px; line-height: 1.3; }
 
-  label.lbl { display: block; font-size: 12px; font-weight: 700; color: #334155; margin: 11px 0 5px; }
+  label.lbl { display: block; font-size: 11.5px; font-weight: 700; color: #334155; margin: 8px 0 4px; }
   .hint { font-size: 11px; color: var(--muted); font-weight: 400; margin-left: 4px; }
   input[type="text"], input[type="number"], textarea, select { width: 100%; background: var(--surface-2); color: var(--text);
-    border: 1px solid var(--border-strong); border-radius: 10px; padding: 9px 12px; font-size: 13px; outline: none;
+    border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; font-size: 12.5px; outline: none;
     transition: border-color .18s, box-shadow .18s, background .18s; }
   input:focus, textarea:focus, select:focus { border-color: var(--brand); background: #fff; box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
-  textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
+  textarea { resize: vertical; min-height: 40px; line-height: 1.4; }
 
-  .checks-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
-  @media (max-width: 640px) { .checks-grid { grid-template-columns: 1fr; } }
-  .chk-card { display: flex; align-items: flex-start; gap: 9px; padding: 9px 11px; background: var(--surface-2);
+  .checks-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+  @media (max-width: 780px) { .checks-grid { grid-template-columns: 1fr 1fr; } }
+  .chk-card { display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; background: var(--surface-2);
     border: 1px solid var(--border); border-radius: 10px; cursor: pointer; font-size: 12px; color: #334155; }
   .chk-card input { width: 16px; height: 16px; accent-color: var(--brand); margin-top: 2px; cursor: pointer; flex-shrink: 0; }
   .chk-card strong { display: block; color: var(--text); font-size: 12.2px; }
   .chk-card small { color: var(--muted); font-size: 11px; line-height: 1.3; display: block; margin-top: 1px; }
 
-  details.adv { margin-top: 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; }
+  details.adv { margin-top: 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 7px 12px; }
   details.adv summary { font-size: 12.5px; font-weight: 700; color: var(--text-2); cursor: pointer; }
 
-  .btn-primary { margin-top: 16px; width: 100%; border: none; border-radius: 12px; padding: 14px 22px;
+  .btn-primary { margin-top: 10px; width: 100%; border: none; border-radius: 11px; padding: 11px 20px;
     background: linear-gradient(135deg, #2563eb 0%, #0d9488 100%); color: #fff; font-size: 14.5px; font-weight: 700; cursor: pointer;
     box-shadow: 0 6px 18px rgba(37,99,235,.25); transition: transform .1s, opacity .2s; }
   .btn-primary:hover:not(:disabled) { opacity: .94; }
   .btn-primary:active:not(:disabled) { transform: scale(.992); }
   .btn-primary:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
-  .btn-note { font-size: 11.5px; color: var(--muted); text-align: center; margin-top: 7px; min-height: 15px; }
+  .btn-note { font-size: 11px; color: var(--muted); text-align: center; margin-top: 5px; }
+  .btn-note:empty { display: none; }
 
-  .progress-panel { display: none; margin-top: 16px; background: #fff; border: 1px solid #bfdbfe; border-radius: 14px;
-    padding: 16px 18px; box-shadow: 0 4px 16px rgba(37,99,235,.07); }
-  .prog-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; }
+  .progress-panel { display: none; margin-top: 10px; background: #fff; border: 1px solid #bfdbfe; border-radius: 14px;
+    padding: 11px 14px; box-shadow: 0 4px 16px rgba(37,99,235,.07); }
+  .prog-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 10px; }
   .prog-status { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13.5px; color: var(--text); }
   .pulse { width: 9px; height: 9px; border-radius: 50%; background: var(--brand); animation: pulseAnim 1.5s infinite; flex-shrink: 0; }
   .pulse.done { background: var(--pos); animation: none; }
   @keyframes pulseAnim { 0% { box-shadow: 0 0 0 0 rgba(37,99,235,.45); } 70% { box-shadow: 0 0 0 9px rgba(37,99,235,0); } 100% { box-shadow: 0 0 0 0 rgba(37,99,235,0); } }
   .prog-clock { font-size: 12px; font-weight: 700; color: var(--brand); background: var(--brand-soft); padding: 3px 10px; border-radius: 999px; font-variant-numeric: tabular-nums; }
-  .stepper { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 12px; }
+  .stepper { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 8px; }
   @media (max-width: 640px) { .stepper { grid-template-columns: repeat(2, 1fr); } }
-  .st-item { font-size: 11px; font-weight: 700; text-align: center; padding: 6px 8px; border-radius: 8px; background: #f1f5f9; color: #64748b; border: 1px solid transparent; }
+  .st-item { font-size: 10.5px; font-weight: 700; text-align: center; padding: 4px 6px; border-radius: 8px; background: #f1f5f9; color: #64748b; border: 1px solid transparent; }
   .st-item.active { background: var(--brand-soft); color: var(--brand-dark); border-color: #93c5fd; }
   .st-item.done { background: var(--pos-bg); color: var(--pos); border-color: #86efac; }
-  .bar-bg { width: 100%; height: 10px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+  .bar-bg { width: 100%; height: 8px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
   .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #2563eb, #0d9488); transition: width .25s ease; }
   .bar-sub-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #6366f1, #0ea5e9); transition: width .25s ease; }
   .bar-meta { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 5px; font-weight: 600; gap: 10px; }
-  .sub-box { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); display: none; }
+  .sub-box { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); display: none; }
 
   .alert-err { display: none; margin-top: 12px; padding: 11px 14px; border-radius: 11px; background: var(--neg-bg);
     border: 1px solid #fecaca; color: #b91c1c; font-size: 13px; font-weight: 500; }
   .alert-err small { display: block; color: #991b1b; opacity: .75; margin-top: 4px; font-size: 11.5px; }
-  .alert-warn { display: none; margin: 0 0 14px; padding: 10px 14px; border-radius: 11px; background: var(--warn-bg);
+  .alert-warn { display: none; margin: 0 0 10px; padding: 10px 14px; border-radius: 11px; background: var(--warn-bg);
     border: 1px solid #fde68a; color: var(--warn); font-size: 12.5px; font-weight: 500; }
 
-  .results-wrap { display: none; }
-  .kpi-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 14px; }
-  @media (max-width: 680px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
-  .kpi { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px 10px; text-align: center; }
-  .kpi .v { font-size: 21px; font-weight: 800; color: var(--text); letter-spacing: -.02em; }
-  .kpi .l { font-size: 10.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-top: 3px; }
-  .cost-line { font-size: 12px; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; margin-bottom: 14px; }
-
-  .tone-bar-wrap { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 13px 15px; margin-bottom: 14px; }
-  .tone-bar { display: flex; height: 14px; border-radius: 999px; overflow: hidden; background: #e2e8f0; gap: 2px; margin: 8px 0; }
-  .tone-legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12.5px; font-weight: 600; color: var(--text-2); }
-  .dot-c { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
-
-  .dl-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0; }
-  .btn-dl { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; background: linear-gradient(135deg, #059669, #10b981);
-    color: #fff; padding: 11px 18px; border-radius: 11px; font-size: 13.5px; font-weight: 700; box-shadow: 0 4px 12px rgba(5,150,105,.24); }
-  .btn-dl-sec { background: var(--brand-soft); color: var(--brand-dark); border: 1px solid #bfdbfe; padding: 10px 16px; border-radius: 11px;
-    font-size: 13px; font-weight: 700; cursor: pointer; }
-
-  .chips-wrap { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .chip { display: inline-flex; align-items: center; gap: 6px; background: var(--surface-2); border: 1px solid var(--border);
-    border-radius: 9px; padding: 5px 10px; font-size: 12px; font-weight: 600; color: var(--text); }
-  .chip b { background: var(--brand-soft); color: var(--brand-dark); padding: 1px 7px; border-radius: 6px; font-size: 11px; }
-
-  .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 14px 0 8px; }
-  .f-btn { border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); border-radius: 8px; padding: 5px 11px;
-    font-size: 12px; font-weight: 600; cursor: pointer; }
-  .f-btn.active { background: var(--brand); color: #fff; border-color: var(--brand); }
-  .table-box { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; max-height: 420px; overflow-y: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 12.2px; }
-  th, td { text-align: left; padding: 9px 11px; border-bottom: 1px solid var(--border); }
-  th { background: #f8fafc; color: #475569; font-weight: 700; position: sticky; top: 0; }
-  .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; }
-  .pill-Positivo { background: var(--pos-bg); color: var(--pos); border: 1px solid #a7f3d0; }
-  .pill-Neutro { background: var(--neu-bg); color: var(--neu); border: 1px solid #cbd5e1; }
-  .pill-Negativo { background: var(--neg-bg); color: var(--neg); border: 1px solid #fecaca; }
-  .pill-Duplicada { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+  .results-wrap { display: none; border: 1.5px solid #86efac; }
+  .dl-hero { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+    background: linear-gradient(135deg, #ecfdf5, #f0fdfa); border: 1px solid #a7f3d0; border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+  .dl-info { font-size: 12.5px; color: #065f46; font-weight: 600; min-width: 0; }
+  .dl-info b { display: block; font-size: 13.5px; color: #064e3b; word-break: break-all; }
+  .dl-info small { font-weight: 500; color: #047857; }
+  .dl-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .btn-dl { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; background: linear-gradient(135deg, #059669, #10b981);
+    color: #fff; padding: 12px 22px; border-radius: 11px; font-size: 15px; font-weight: 800; box-shadow: 0 6px 16px rgba(5,150,105,.3);
+    animation: latido 1.6s ease-in-out 3; }
+  .btn-dl:hover { filter: brightness(1.06); }
+  @keyframes latido { 0%,100% { transform: scale(1); } 50% { transform: scale(1.04); } }
+  .btn-dl-sec { background: #fff; color: var(--brand-dark); border: 1px solid #bfdbfe; padding: 10px 14px; border-radius: 11px;
+    font-size: 12.5px; font-weight: 700; cursor: pointer; }
+  .res-row { display: grid; grid-template-columns: 1.25fr 1fr; gap: 10px; }
+  @media (max-width: 780px) { .res-row { grid-template-columns: 1fr; } }
+  .kpi-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .kpi { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 7px 4px; text-align: center; }
+  .kpi .v { font-size: 18px; font-weight: 800; color: var(--text); letter-spacing: -.02em; }
+  .kpi .l { font-size: 9.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-top: 1px; }
+  .tone-bar-wrap { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 8px 11px; }
+  .tone-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: #e2e8f0; gap: 2px; margin: 6px 0; }
+  .tone-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+  .dot-c { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 4px; }
+  .cost-line { font-size: 11.5px; color: var(--text-2); margin-top: 8px; }
+  .chips-wrap { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 3px 8px; font-size: 11.5px; font-weight: 600; color: var(--text); }
+  .chip b { background: var(--brand-soft); color: var(--brand-dark); padding: 0 6px; border-radius: 5px; font-size: 10.5px; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="hero">
     <div class="hero-top">
-      <div>
-        <div class="hero-eyebrow">__EYEBROW__</div>
-        <h1>📰 Limpieza, Duplicados y Clasificación Inteligente</h1>
+      <div style="flex:1; min-width:280px;">
+        <div class="hero-eyebrow">__EYEBROW__</div><h1>📰 Limpieza, Duplicados y Clasificación</h1>
         <p>__DESC__</p>
       </div>
       <div class="badges">
@@ -2024,18 +2006,16 @@ _PLANTILLA_HTML = r"""
     <div class="card">
       <div class="step-hdr">
         <div class="step-num">1</div>
-        <div><h2>Archivo de Entrada y Estructura</h2><span>Sube tu dossier o tabla de noticias en formato .xlsx</span></div>
+        <div><h2>Archivo .xlsx</h2></div>
       </div>
       <div class="dropzone" id="dropzone">
         <input type="file" id="fileInput" accept=".xlsx" style="display:none" />
         <div class="dz-icon">📂</div>
         <div class="dz-title">Arrastra tu archivo <strong>.xlsx</strong> o <strong>haz clic para buscar</strong></div>
-        <div class="dz-sub">Mapea automáticamente Región y dominios de Internet desde tu Google Sheet</div>
-      </div>
+              </div>
       <div class="file-pill" id="fileInfo"></div>
       <div id="estructuraBox" style="display:none;">
-        <label class="lbl">Modo de Estructura del Excel de Salida</label>
-        <div class="mode-group">
+        <div class="mode-group" style="margin-top:8px;">
           <div class="mode-opt selected" id="modeEstandar" onclick="seleccionarModo('estandar')">
             <div class="m-title">📋 Dossier Estándar</div>
             <div class="m-desc">Normaliza Medio, Región, CPE, Links, Duplicados, Contexto, texto y Audio.</div>
@@ -2045,7 +2025,7 @@ _PLANTILLA_HTML = r"""
             <div class="m-desc">Mantiene tus columnas originales (incluyendo Región mapeada) + clasificación.</div>
           </div>
         </div>
-        <div class="grid-2" style="gap:10px; margin-top:6px;">
+        <div class="grid-2" style="gap:8px;">
           <div><label class="lbl">Columna de Título</label><select id="colTitulo"></select></div>
           <div><label class="lbl">Columna de Cuerpo / Resumen</label><select id="colResumen"></select></div>
         </div>
@@ -2055,28 +2035,26 @@ _PLANTILLA_HTML = r"""
     <div class="card">
       <div class="step-hdr">
         <div class="step-num">2</div>
-        <div><h2>Cliente, Alias y Voceros</h2><span>Configuración manual por corrida (sin cliente predeterminado)</span></div>
+        <div><h2>Cliente, Alias y Voceros</h2></div>
       </div>
-      <label class="lbl">Marca o Cliente Principal *</label>
+      <label class="lbl" style="margin-top:0;">Marca o Cliente Principal *</label>
       <input type="text" id="cliente" placeholder="Ej: Bancolombia, Ecopetrol, Alcaldía, Universidad..." />
       <label class="lbl">Alias o Variaciones <span class="hint">(separados por coma, punto y coma o línea)</span></label>
       <textarea id="aliases" placeholder="Ej: siglas, nombres cortos o variaciones atribuibles al cliente"></textarea>
       <label class="lbl">Voceros Oficiales <span class="hint">(opcional, separados por coma o línea)</span></label>
-      <textarea id="voceros" style="min-height:54px;" placeholder="Ej: nombre y apellido de voceros o directivos"></textarea>
+      <textarea id="voceros" placeholder="Ej: nombre y apellido de voceros o directivos"></textarea>
     </div>
   </div>
 
   <div class="card">
     <div class="step-hdr">
       <div class="step-num">3</div>
-      <div><h2>__MOTOR__ · Tono y Temas (es-CO)</h2><span>Sin temas predeterminados por defecto · Ortografía y tildes de Colombia</span></div>
+      <div><h2>__MOTOR__ · Tono y Temas<span>es-CO · sin temas predeterminados</span></h2></div>
     </div>
     <div class="grid-2">
       <div>
         <label class="lbl" style="margin-top:0;">__ETIQUETA_MODELO__</label>
         <select id="modelo" onchange="cambiarModelo()">__OPCIONES_MODELO__</select>
-        <label class="lbl">Temas Predefinidos <span class="hint">(opcional — vacío = descubrimiento automático)</span></label>
-        <textarea id="temasPre" style="min-height:92px;" placeholder="Déjalo vacío para que la IA genere los subtemas automáticamente (3–7 palabras con tildes y nombres propios de Colombia).&#10;&#10;O escribe tus temas predefinidos (uno por línea)."></textarea>
       </div>
       <div>
         <label class="lbl" style="margin-top:0;">Criterio Reputacional del Tono</label>
@@ -2084,17 +2062,19 @@ _PLANTILLA_HTML = r"""
           <option value="Aspectual estricto (recomendado)" selected>Aspectual estricto (recomendado: solo crítica/logro directo al cliente)</option>
           <option value="Favorabilidad del sector (para gremios)">Favorabilidad del sector (para gremios, cámaras y asociaciones)</option>
         </select>
-        <div class="checks-grid">
+      </div>
+    </div>
+    <label class="lbl">Temas Predefinidos <span class="hint">(opcional — vacío = descubrimiento automático)</span></label>
+    <textarea id="temasPre" style="min-height:40px;" rows="2" placeholder="Vacío = la IA genera los subtemas. O escribe uno por línea."></textarea>
+    <div class="checks-grid">
           <label class="chk-card"><input type="checkbox" id="permitirSueltos" checked /><div><strong>Permitir temas sueltos</strong><small>Prioriza precisión si una nota no encaja en listas o top.</small></div></label>
           <label class="chk-card"><input type="checkbox" id="incluirTema" /><div><strong>Generar columna Tema_IA</strong><small>Añade categoría macro además de Tono_IA y Subtema_IA.</small></div></label>
           <label class="chk-card"><input type="checkbox" id="incluirProminencia" /><div><strong>Columna Prominencia</strong><small>Métrica Exclusiva, Compartida o Referencial.</small></div></label>
           <label class="chk-card"><input type="checkbox" id="formatoBoletin" /><div><strong>Formato Boletín</strong><small>Incluye FECHA INFORME, HORA B Bogotá y orden oficial.</small></div></label>
-        </div>
-      </div>
     </div>
 
     <details class="adv">
-      <summary>⚙️ Ajustes avanzados de velocidad y enlaces de Google Sheets (ya precargados)</summary>
+      <summary>⚙️ Ajustes avanzados (velocidad y hojas de Google Sheets)</summary>
       <div class="grid-2" style="margin-top:10px;">
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
           <div><label class="lbl">Máx. Subtemas</label><input type="number" id="maxTemas" value="25" min="3" max="60" /></div>
@@ -2111,7 +2091,7 @@ _PLANTILLA_HTML = r"""
       </div>
     </details>
 
-    <button class="btn-primary" id="btnProcesar" disabled onclick="iniciarProcesamiento()">🚀 Ejecutar Limpieza + Región/Internet + Clasificación (es-CO)</button>
+    <button class="btn-primary" id="btnProcesar" disabled onclick="iniciarProcesamiento()">🚀 Ejecutar limpieza y clasificación</button>
     <div class="btn-note" id="btnNote">Sube un archivo .xlsx para empezar</div>
 
     <div class="progress-panel" id="progressWrap">
@@ -2139,42 +2119,27 @@ _PLANTILLA_HTML = r"""
   </div>
 
   <div class="card results-wrap" id="resultsCard">
-    <div class="step-hdr">
-      <div class="step-num" style="background:var(--pos-bg); color:var(--pos); border-color:#a7f3d0;">✓</div>
-      <div><h2>Resultados de Limpieza y Clasificación</h2><span id="resumenSubtitulo">Archivo procesado correctamente</span></div>
+    <div class="dl-hero">
+      <div class="dl-info">✅ Listo · <span id="resumenSubtitulo"></span><b id="dlNombre"></b><small>Si el botón verde no descarga, usa «Descargar vía Colab».</small></div>
+      <div class="dl-bar" id="downloadContainer"></div>
     </div>
     <div class="alert-warn" id="alertWarn"></div>
-    <div class="kpi-grid">
-      <div class="kpi"><div class="v" id="kpiTotal">0</div><div class="l">Filas en Excel</div></div>
-      <div class="kpi"><div class="v" style="color:var(--brand)" id="kpiUnicas">0</div><div class="l">Noticias Únicas</div></div>
-      <div class="kpi"><div class="v" style="color:#d97706" id="kpiDups">0</div><div class="l">Duplicadas</div></div>
-      <div class="kpi"><div class="v" style="color:var(--pos)" id="kpiRegiones">0</div><div class="l">Con Región</div></div>
-      <div class="kpi"><div class="v" style="color:var(--accent)" id="kpiTemas">0</div><div class="l">Subtemas</div></div>
+    <div class="res-row">
+      <div class="kpi-grid">
+        <div class="kpi"><div class="v" id="kpiTotal">0</div><div class="l">Filas</div></div>
+        <div class="kpi"><div class="v" style="color:var(--brand)" id="kpiUnicas">0</div><div class="l">Únicas</div></div>
+        <div class="kpi"><div class="v" style="color:#d97706" id="kpiDups">0</div><div class="l">Duplicadas</div></div>
+        <div class="kpi"><div class="v" style="color:var(--pos)" id="kpiRegiones">0</div><div class="l">Con región</div></div>
+        <div class="kpi"><div class="v" style="color:var(--accent)" id="kpiTemas">0</div><div class="l">Subtemas</div></div>
+      </div>
+      <div class="tone-bar-wrap">
+        <div style="font-size:11.5px; font-weight:700; color:var(--text-2);">Tono (noticias únicas)</div>
+        <div class="tone-bar" id="toneBar"></div>
+        <div class="tone-legend" id="toneLegend"></div>
+      </div>
     </div>
     <div class="cost-line" id="costLine"></div>
-    <div class="tone-bar-wrap">
-      <div style="font-size:12px; font-weight:700; color:var(--text-2);">Distribución de Tono Reputacional (sobre noticias únicas)</div>
-      <div class="tone-bar" id="toneBar"></div>
-      <div class="tone-legend" id="toneLegend"></div>
-    </div>
-    <div class="dl-bar" id="downloadContainer"></div>
-    <label class="lbl" style="margin-top:14px;">Principales Subtemas Identificados (Español de Colombia)</label>
     <div class="chips-wrap" id="temasChips"></div>
-    <label class="lbl" style="margin-top:18px;">Vista Previa Interactiva</label>
-    <div class="filter-bar">
-      <button class="f-btn active" onclick="filtrarTabla('TODOS', this)">Todos</button>
-      <button class="f-btn" onclick="filtrarTabla('Positivo', this)">Positivos</button>
-      <button class="f-btn" onclick="filtrarTabla('Neutro', this)">Neutros</button>
-      <button class="f-btn" onclick="filtrarTabla('Negativo', this)">Negativos</button>
-      <button class="f-btn" onclick="filtrarTabla('Duplicada', this)">Duplicadas</button>
-      <input type="text" id="searchPreview" placeholder="🔎 Filtrar por titular, medio, región o subtema..." oninput="renderizarTabla()" style="max-width:270px; margin-left:auto; padding:6px 10px; font-size:12px;" />
-    </div>
-    <div class="table-box">
-      <table>
-        <thead><tr><th>Medio</th><th>Región</th><th>Titular</th><th>Tono_IA</th><th id="thTemaMacro" style="display:none;">Tema_IA</th><th>Subtema_IA</th></tr></thead>
-        <tbody id="previewBody"></tbody>
-      </table>
-    </div>
   </div>
 </div>
 
@@ -2183,8 +2148,8 @@ _PLANTILLA_HTML = r"""
   const cb = (n) => 'cb_' + n + '_' + PFX;
   const $ = (id) => document.getElementById(id);
   const dropzone = $('dropzone'), fileInput = $('fileInput'), btnProcesar = $('btnProcesar');
-  let archivoListo = false, modoEstructura = 'estandar', muestraGlobal = [], incluirTemaGlobal = false;
-  let filtroTonoActual = 'TODOS', timerInterval = null, timerStart = 0, procesando = false, sondeo = null, motorListo = false;
+  let archivoListo = false, modoEstructura = 'estandar';
+  let timerInterval = null, timerStart = 0, procesando = false, sondeo = null, motorListo = false;
 
   async function llamar(nombre, args) {
     const r = await google.colab.kernel.invokeFunction(cb(nombre), args || [], {});
@@ -2305,29 +2270,6 @@ _PLANTILLA_HTML = r"""
     reader.readAsDataURL(file);
   }
 
-  function filtrarTabla(tono, btn) {
-    filtroTonoActual = tono;
-    document.querySelectorAll('.f-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    renderizarTabla();
-  }
-  function renderizarTabla() {
-    const q = ($('searchPreview').value || '').toLowerCase().trim();
-    $('thTemaMacro').style.display = incluirTemaGlobal ? '' : 'none';
-    const filtradas = muestraGlobal.filter(m => {
-      if (filtroTonoActual !== 'TODOS' && m.tono !== filtroTonoActual) return false;
-      return !q || (m.titulo + ' ' + m.medio + ' ' + m.region + ' ' + m.subtema + ' ' + m.tema).toLowerCase().includes(q);
-    });
-    $('previewBody').innerHTML = filtradas.map(m =>
-      '<tr><td style="white-space:nowrap; font-weight:600; color:#334155;">' + escHtml(m.medio || '—') + '</td>' +
-      '<td style="white-space:nowrap; color:#475569;">' + escHtml(m.region || 'N/A') + '</td>' +
-      '<td>' + escHtml(m.titulo) + '</td>' +
-      '<td><span class="pill pill-' + escHtml(m.tono) + '">' + escHtml(m.tono) + '</span></td>' +
-      (incluirTemaGlobal ? '<td>' + escHtml(m.tema) + '</td>' : '') +
-      '<td style="font-weight:600;">' + escHtml(m.subtema) + '</td></tr>'
-    ).join('') || '<tr><td colspan="6" style="text-align:center; color:#64748b; padding:16px;">Sin filas que coincidan con el filtro.</td></tr>';
-  }
-
   async function iniciarProcesamiento() {
     limpiarError();
     if (!archivoListo) { mostrarError('Primero sube un archivo .xlsx.'); return; }
@@ -2361,7 +2303,9 @@ _PLANTILLA_HTML = r"""
     if (!data.ok) { $('progPulse').classList.add('done'); mostrarError(data.error, data.detalle); actualizarNota(); return; }
 
     window.actualizarProgreso({ pct: 100, msg: '¡Limpieza y clasificación completadas!', fase: 5, sub_pct: 100, sub_msg: 'Listo en ' + data.duracion + ' · ' + data.nombre_salida });
-    $('resumenSubtitulo').textContent = 'Completado en ' + data.duracion + ' con ' + data.modelo_usado + ' · ' + data.grupos_unicos + ' grupos evaluados';
+    $('resumenSubtitulo').textContent = data.duracion + ' · ' + data.modelo_usado + ' · ' + data.grupos_unicos + ' grupos';
+    $('dlNombre').textContent = data.nombre_salida;
+    $('progressWrap').style.display = 'none';
     $('kpiTotal').textContent = data.total_filas;
     $('kpiUnicas').textContent = data.unicas;
     $('kpiDups').textContent = data.duplicadas;
@@ -2386,15 +2330,13 @@ _PLANTILLA_HTML = r"""
     let dlHtml = '';
     if (data.xlsx_b64) {
       const href = 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,' + data.xlsx_b64;
-      dlHtml += '<a class="btn-dl" href="' + href + '" download="' + escHtml(data.nombre_salida) + '">⬇️ Descargar ' + escHtml(data.nombre_salida) + '</a>';
+      dlHtml += '<a class="btn-dl" href="' + href + '" download="' + escHtml(data.nombre_salida) + '">⬇️ Descargar Excel</a>';
     }
     dlHtml += '<button class="btn-dl-sec" onclick="descargarViaColab()">💾 Descargar vía Colab</button>';
     $('downloadContainer').innerHTML = dlHtml;
     $('temasChips').innerHTML = data.top_temas.map(x => '<div class="chip">' + escHtml(x.tema) + ' <b>' + x.cantidad + '</b></div>').join('');
-    muestraGlobal = data.muestra || [];
-    incluirTemaGlobal = !!data.incluir_tema;
-    renderizarTabla();
     $('resultsCard').style.display = 'block';
+    $('resultsCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     actualizarNota();
   }
 

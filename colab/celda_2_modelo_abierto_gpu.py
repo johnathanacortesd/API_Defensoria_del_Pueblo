@@ -640,10 +640,13 @@ MODELO_EMB_ID = "intfloat/multilingual-e5-small"
 UMBRAL_TEMAS_SIMILARES = 0.85   # E5: el mismo hecho ~0,88-0,95; hechos distintos ~0,75-0,83
 LOTE_OPCIONES = [(4, "4 (Conservador)"), (8, "8 (Óptimo T4)"), (12, "12 (Turbo)"), (16, "16 (L4 / A100)")]
 LOTE_DEFECTO = 8
-NOTAS_OPCIONES = [(3, "3 notas"), (5, "5 notas (Óptimo)"), (6, "6 notas (Rápido)"), (8, "8 notas")]
-NOTAS_DEFECTO = 5
-PROMPT_DETALLADO = False
-REVISOR_CONSISTENCIA = False
+# Páginas más cortas que en Haiku: cada prompt ocupa memoria de la GPU (caché KV) mientras genera
+NOTAS_OPCIONES = [(5, "5 notas"), (8, "8 notas"), (10, "10 notas (Óptimo T4)"), (15, "15 notas (L4 / A100)")]
+NOTAS_DEFECTO = 10
+PROMPT_DETALLADO = True          # rúbricas de API_2_Grill: rol → tono, subtema preciso y compartido por hecho
+REVISOR_CONSISTENCIA = True      # revisor con título y contexto de las notas candidatas
+REVISOR_SOLO_MISMO_HECHO = True  # el modelo abierto solo corrige grupos que él mismo confirma como el mismo hecho
+GRUPOS_POR_REVISION = 3          # grupos candidatos por prompt del revisor (prompts cortos para la T4)
 
 CATALOGO_MODELOS = {
     "Qwen/Qwen3-4B-Instruct-2507": {
@@ -1673,7 +1676,6 @@ UMBRAL_SUBTEMA = 0.90
 MIN_CTX = 120
 UMBRAL_REVISION_TEXTO = 0.35   # TF-IDF título+contexto (sin la marca): candidato a revisar
 MAX_FILAS_CANDIDATO = 12
-GRUPOS_POR_REVISION = 8
 
 ROLES = {"gestion": "Positivo", "logro": "Positivo", "critica": "Negativo", "afectacion": "Negativo",
          "equilibrada": "Neutro", "referencial": "Neutro"}
@@ -1965,8 +1967,19 @@ def revisar_consistencia(grupos, items_unicos, rows, tonos, temas, cliente, alia
         resps = generar_lote_llm(prompts[ini:ini + batch], max_new_tokens=1200, esquema=ESQUEMA_REVISION)
         for pag, resp in zip(paginas[ini:ini + batch], resps):
             data = extraer_json_seguro(resp)
+            if not isinstance(data, dict):
+                continue
             validos = {i for c in pag for i in c}
-            for cor in (data.get("correcciones") or []) if isinstance(data, dict) else []:
+            if REVISOR_SOLO_MISMO_HECHO:
+                confirmados = set()
+                for gr in data.get("grupos") or []:
+                    try:
+                        if isinstance(gr, dict) and gr.get("mismo_hecho") is True and 0 <= int(gr.get("grupo")) < len(pag):
+                            confirmados.update(pag[int(gr.get("grupo"))])
+                    except Exception:  # noqa: BLE001
+                        pass
+                validos &= confirmados
+            for cor in data.get("correcciones") or []:
                 try:
                     i = int(cor.get("id"))
                 except Exception:  # noqa: BLE001

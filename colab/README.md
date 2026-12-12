@@ -49,10 +49,12 @@ Si una clave quedó expuesta (en un chat, en el código o en una captura), revó
    los mismos umbrales de `motor_haiku.py` en API_2_Grill. Cada grupo se clasifica una sola vez.
 2. **Orden por parecido**: los grupos se ordenan por similitud antes de armar los prompts, así las notas del
    mismo hecho llegan juntas al modelo.
-3. **Haiku**: páginas de 25 notas (como Grill), rúbrica de tono por *rol* del cliente y rúbrica de subtema
-   de Grill, con salida JSON garantizada (salida estructurada).
-4. **Revisor de consistencia (Haiku)**: busca, sin IA, notas parecidas con subtema o tono distinto y se las
-   muestra a Haiku con título y contexto; si son el mismo hecho, deja un solo subtema y un solo tono.
+3. **Rúbricas de Grill en las dos celdas**: tono por *rol* del cliente y subtema preciso, compartido palabra por
+   palabra entre notas del mismo hecho. Haiku: páginas de 25 notas con salida JSON garantizada. GPU: páginas
+   de 10 notas (caben en la memoria de la T4).
+4. **Revisor de consistencia (las dos celdas)**: busca, sin IA, notas parecidas con subtema o tono distinto y
+   se las muestra al modelo con título y contexto; si son el mismo hecho, deja un solo subtema y un solo tono.
+   En la GPU solo se aplican las correcciones de grupos que el modelo confirma como el mismo hecho.
 5. **Pases finales del repositorio** (sin IA, en las dos celdas): misma nota por pasajes compartidos,
    variantes del rótulo y mayúsculas/tildes.
 

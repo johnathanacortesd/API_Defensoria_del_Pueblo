@@ -600,6 +600,8 @@ NOTAS_OPCIONES = [(10, "10 notas"), (15, "15 notas"), (20, "20 notas"), (25, "25
 NOTAS_DEFECTO = 25
 PROMPT_DETALLADO = True       # rúbricas de API_2_Grill + rol + salida JSON garantizada
 REVISOR_CONSISTENCIA = True   # revisor con título y contexto de las notas candidatas
+REVISOR_SOLO_MISMO_HECHO = False  # como Grill: también puede precisar subtemas genéricos de grupos distintos
+GRUPOS_POR_REVISION = 8
 
 CATALOGO_MODELOS = {
     "haiku|rapido": {"etiqueta": "Claude Haiku 5.5 · Rápido (sin razonamiento, el más económico)"},
@@ -1484,7 +1486,6 @@ UMBRAL_SUBTEMA = 0.90
 MIN_CTX = 120
 UMBRAL_REVISION_TEXTO = 0.35   # TF-IDF título+contexto (sin la marca): candidato a revisar
 MAX_FILAS_CANDIDATO = 12
-GRUPOS_POR_REVISION = 8
 
 ROLES = {"gestion": "Positivo", "logro": "Positivo", "critica": "Negativo", "afectacion": "Negativo",
          "equilibrada": "Neutro", "referencial": "Neutro"}
@@ -1776,8 +1777,19 @@ def revisar_consistencia(grupos, items_unicos, rows, tonos, temas, cliente, alia
         resps = generar_lote_llm(prompts[ini:ini + batch], max_new_tokens=1200, esquema=ESQUEMA_REVISION)
         for pag, resp in zip(paginas[ini:ini + batch], resps):
             data = extraer_json_seguro(resp)
+            if not isinstance(data, dict):
+                continue
             validos = {i for c in pag for i in c}
-            for cor in (data.get("correcciones") or []) if isinstance(data, dict) else []:
+            if REVISOR_SOLO_MISMO_HECHO:
+                confirmados = set()
+                for gr in data.get("grupos") or []:
+                    try:
+                        if isinstance(gr, dict) and gr.get("mismo_hecho") is True and 0 <= int(gr.get("grupo")) < len(pag):
+                            confirmados.update(pag[int(gr.get("grupo"))])
+                    except Exception:  # noqa: BLE001
+                        pass
+                validos &= confirmados
+            for cor in data.get("correcciones") or []:
                 try:
                     i = int(cor.get("id"))
                 except Exception:  # noqa: BLE001

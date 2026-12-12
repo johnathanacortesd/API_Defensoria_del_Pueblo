@@ -28,6 +28,13 @@ La marca, los alias y los voceros se escriben en el formulario (sin cliente por 
 
 Si una clave quedó expuesta (en un chat, en el código o en una captura), revócala y crea otra.
 
+## Descargar y pasar al siguiente cliente (las dos celdas)
+
+- Al pulsar **Descargar Excel**, el resultado se borra de la pantalla y el archivo se borra de `/content` de
+  Colab al minuto (ese minuto deja usar «Descargar vía Colab» si el botón verde no descargó).
+- **🧹 Nuevo cliente**, junto a Ejecutar, borra el archivo cargado, la marca, los alias, los voceros, los temas,
+  las casillas, la contraseña y el resultado. Conserva el modelo, el criterio y los ajustes avanzados.
+
 ## Contraseña para procesar (celda de Haiku)
 
 La celda se ejecuta como siempre, pero el botón **Ejecutar** pide antes una contraseña. En el código solo está

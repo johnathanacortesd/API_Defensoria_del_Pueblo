@@ -1113,6 +1113,43 @@ def cb_descargar_colab():
     return JSON({"ok": False, "error": "No hay archivo generado disponible."})
 
 
+def _borrar_archivo_salida(retraso: float = 0.0):
+    """Olvida el último Excel generado y lo borra de /content (con retraso: deja tiempo al respaldo de descarga)."""
+    ruta = _ESTADO.get("ultimo_ruta_salida")
+    if not ruta:
+        return
+
+    def _borrar():
+        if _ESTADO.get("ultimo_ruta_salida") == ruta:
+            _ESTADO.pop("ultimo_ruta_salida", None)
+            _ESTADO.pop("ultimo_nombre_salida", None)
+        try:
+            os.remove(ruta)
+        except OSError:
+            pass
+    if retraso:
+        t = threading.Timer(retraso, _borrar)
+        t.daemon = True
+        t.start()
+    else:
+        _borrar()
+
+
+def cb_limpiar_resultado(desde_colab=False):
+    _borrar_archivo_salida(20.0 if desde_colab else 60.0)
+    gc.collect()
+    return JSON({"ok": True})
+
+
+def cb_nuevo_cliente():
+    _borrar_archivo_salida()
+    for k in ("raw_bytes", "nombre_archivo", "columnas"):
+        _ESTADO.pop(k, None)
+    _ESTADO["avisos"] = []
+    gc.collect()
+    return JSON({"ok": True})
+
+
 def cb_estado_motor():
     return JSON(motor_estado())
 
@@ -1492,6 +1529,8 @@ if EN_COLAB:
     colab_output.register_callback(f"cb_descargar_colab_{PREFIJO_CB}", cb_descargar_colab)
     colab_output.register_callback(f"cb_estado_motor_{PREFIJO_CB}", cb_estado_motor)
     colab_output.register_callback(f"cb_precargar_{PREFIJO_CB}", cb_precargar)
+    colab_output.register_callback(f"cb_limpiar_resultado_{PREFIJO_CB}", cb_limpiar_resultado)
+    colab_output.register_callback(f"cb_nuevo_cliente_{PREFIJO_CB}", cb_nuevo_cliente)
 
 # ==============================================================================
 # AGRUPACIÓN Y CONSISTENCIA AL ESTILO API_2_GRILL
@@ -1966,6 +2005,12 @@ _PLANTILLA_HTML = r"""
   .clave-proc { width: 280px; flex-shrink: 0; }
   .clave-proc .lbl { margin-top: 0; }
   .clave-proc input { padding: 11px 12px; }
+  .btn-sec { border: 1.5px solid var(--border-strong); background: #fff; color: var(--text-2); border-radius: 11px;
+    padding: 11px 16px; font-size: 13.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  .btn-sec:hover:not(:disabled) { border-color: var(--brand); color: var(--brand-dark); }
+  .btn-sec:disabled { opacity: .45; cursor: not-allowed; }
+  .alert-ok { display: none; margin-top: 10px; padding: 10px 14px; border-radius: 11px; background: var(--pos-bg);
+    border: 1px solid #a7f3d0; color: #065f46; font-size: 12.5px; font-weight: 600; }
   .btn-note { font-size: 11px; color: var(--muted); text-align: center; margin-top: 5px; }
   .btn-note:empty { display: none; }
 
@@ -2135,6 +2180,7 @@ _PLANTILLA_HTML = r"""
 
     <div class="run-row">__CAMPO_CLAVE__
     <button class="btn-primary" id="btnProcesar" disabled onclick="iniciarProcesamiento()">🚀 Ejecutar limpieza y clasificación</button>
+    <button class="btn-sec" id="btnNuevo" onclick="nuevoCliente()" title="Borra el archivo, los campos del cliente y el resultado">🧹 Nuevo cliente</button>
     </div>
     <div class="btn-note" id="btnNote">Sube un archivo .xlsx para empezar</div>
 
@@ -2160,6 +2206,7 @@ _PLANTILLA_HTML = r"""
       </div>
     </div>
     <div class="alert-err" id="alertErr"></div>
+    <div class="alert-ok" id="alertOk"></div>
   </div>
 
   <div class="card results-wrap" id="resultsCard">
@@ -2284,12 +2331,51 @@ _PLANTILLA_HTML = r"""
     } else { subBox.style.display = 'none'; }
   };
 
+  // ---------- después de descargar: se borra el resultado ----------
+  function limpiarResultadoUI() {
+    $('resultsCard').style.display = 'none';
+    $('downloadContainer').innerHTML = '';   // suelta el Excel (base64) que guardaba el botón
+    $('temasChips').innerHTML = '';
+    $('alertWarn').style.display = 'none';
+    $('progressWrap').style.display = 'none';
+  }
+  function mostrarOk(html) { const el = $('alertOk'); el.innerHTML = html; el.style.display = html ? 'block' : 'none'; }
+  function trasDescarga(desdeColab) {
+    setTimeout(async () => {
+      limpiarResultadoUI();
+      try { await llamar('limpiar_resultado', [!!desdeColab]); } catch (e) {}
+      mostrarOk('✅ Excel descargado. El resultado se borró de la pantalla y se borra de Colab en un minuto. ' +
+        'Para otro cliente pulsa «🧹 Nuevo cliente».' +
+        (desdeColab ? '' : ' <a href="#" onclick="descargarViaColab(); return false;">¿No se descargó? Descargar vía Colab</a>'));
+    }, 1500);
+  }
   async function descargarViaColab() {
-    try { await llamar('descargar_colab'); } catch (err) { mostrarError('No se pudo iniciar la descarga directa: ' + err); }
+    try {
+      const r = await llamar('descargar_colab');
+      if (r && r.ok) trasDescarga(true); else mostrarError((r && r.error) || 'No se pudo iniciar la descarga directa.');
+    } catch (err) { mostrarError('No se pudo iniciar la descarga directa: ' + err); }
+  }
+
+  // ---------- nuevo cliente: borra archivo, campos y resultado ----------
+  async function nuevoCliente() {
+    if (procesando) return;
+    fileInput.value = '';
+    $('fileInfo').style.display = 'none'; $('fileInfo').textContent = '';
+    $('estructuraBox').style.display = 'none';
+    $('colTitulo').innerHTML = ''; $('colResumen').innerHTML = '';
+    ['cliente', 'aliases', 'voceros', 'temasPre', 'analizadasUrl', 'claveProceso'].forEach(id => { if ($(id)) $(id).value = ''; });
+    $('permitirSueltos').checked = true;
+    ['incluirTema', 'incluirProminencia', 'formatoBoletin'].forEach(id => { $(id).checked = false; });
+    seleccionarModo('estandar');
+    archivoListo = false; btnProcesar.disabled = true;
+    limpiarResultadoUI(); limpiarError(); mostrarOk('');
+    try { await llamar('nuevo_cliente'); } catch (e) {}
+    actualizarNota();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function manejarArchivo(file) {
-    limpiarError();
+    limpiarError(); mostrarOk('');
     if (!file.name.toLowerCase().endsWith('.xlsx')) { mostrarError('Selecciona un archivo con extensión .xlsx'); return; }
     const infoEl = $('fileInfo');
     infoEl.style.display = 'block';
@@ -2315,13 +2401,13 @@ _PLANTILLA_HTML = r"""
   }
 
   async function iniciarProcesamiento() {
-    limpiarError();
+    limpiarError(); mostrarOk('');
     if (!archivoListo) { mostrarError('Primero sube un archivo .xlsx.'); return; }
     const cliente = $('cliente').value.trim();
     if (!cliente) { mostrarError('Debes ingresar el nombre de la Marca o Cliente Principal.'); $('cliente').focus(); return; }
     const campoClave = $('claveProceso');
     if (campoClave && !campoClave.value) { mostrarError('Escribe la contraseña para procesar.'); campoClave.focus(); return; }
-    btnProcesar.disabled = true;
+    btnProcesar.disabled = true; $('btnNuevo').disabled = true;
     procesando = true;
     actualizarNota();
     $('resultsCard').style.display = 'none';
@@ -2345,7 +2431,7 @@ _PLANTILLA_HTML = r"""
     catch (err) { data = { ok: false, error: 'Error durante el procesamiento: ' + err }; }
     detenerReloj();
     procesando = false;
-    btnProcesar.disabled = false;
+    btnProcesar.disabled = false; $('btnNuevo').disabled = false;
     consultarMotor();
     if (!data.ok && data.es_clave) { $('progressWrap').style.display = 'none'; mostrarError(data.error); $('claveProceso').focus(); actualizarNota(); return; }
     if (!data.ok) { $('progPulse').classList.add('done'); mostrarError(data.error, data.detalle); actualizarNota(); return; }
@@ -2378,7 +2464,7 @@ _PLANTILLA_HTML = r"""
     let dlHtml = '';
     if (data.xlsx_b64) {
       const href = 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,' + data.xlsx_b64;
-      dlHtml += '<a class="btn-dl" href="' + href + '" download="' + escHtml(data.nombre_salida) + '">⬇️ Descargar Excel</a>';
+      dlHtml += '<a class="btn-dl" href="' + href + '" download="' + escHtml(data.nombre_salida) + '" onclick="trasDescarga(false)">⬇️ Descargar Excel</a>';
     }
     dlHtml += '<button class="btn-dl-sec" onclick="descargarViaColab()">💾 Descargar vía Colab</button>';
     $('downloadContainer').innerHTML = dlHtml;

@@ -1,59 +1,48 @@
-# Celdas de Google Colab — Limpieza + Tono y Subtema
+# Celdas de Google Colab: limpieza + tono y subtema
 
-Dos celdas independientes. Cada una se pega completa en **una sola celda** de Colab y se ejecuta.
+Dos celdas con **la misma interfaz y la misma limpieza** (la del repositorio: hipervínculos incrustados,
+Región e Internet desde Google Sheets, duplicadas, «Contexto analizado», «texto», formato boletín).
+Cada archivo se pega completo en **una sola celda** de Colab y se ejecuta.
 
 | Archivo | Clasifica con | Entorno |
 |---|---|---|
-| `celda_1_haiku.py` | Claude Haiku 5.5 (`claude-haiku-5-5`) por API | CPU o GPU |
-| `celda_2_modelo_abierto_gpu.py` | Qwen3-4B-Instruct-2507 (Apache-2.0, uso comercial) en la GPU con transformers (o Qwen3-1.7B, más ágil) | **T4 GPU** (gratis) o superior |
+| `celda_1_haiku.py` | Claude Haiku 5.5 (`claude-haiku-5-5`) por API: modo Rápido o Preciso | CPU (sin GPU) |
+| `celda_2_modelo_abierto_gpu.py` | Qwen3-4B-Instruct-2507 (Apache-2.0) u otro Qwen del menú, sin API | **GPU T4** o superior |
 
-Las dos replican la app (lectura con hipervínculos incrustados, limpieza, menciones,
-duplicadas, «Contexto analizado», «texto», Link Ext / Web Ext / Audio, formato boletín opcional)
-**sin el cliente Defensoría por defecto**: la marca, los alias y los voceros se escriben en el formulario.
+La marca, los alias y los voceros se escriben en el formulario (sin cliente por defecto).
 
 ## Secretos de Colab (sin claves en el código)
 
-1. En Colab, abre el panel lateral **🔑 Secretos** (icono de llave, a la izquierda).
-2. **+ Agregar nuevo secreto** y crea:
+1. En Colab, abre el panel **🔑 Secretos** (icono de llave, a la izquierda).
+2. **+ Agregar nuevo secreto**:
 
 | Nombre | Valor | Celda |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | tu API key de Anthropic (Console → API Keys) | 1 (obligatorio) |
-| `HF_TOKEN` | token de lectura de Hugging Face (huggingface.co → Settings → Access Tokens) | 2 |
-| `REGIONES_CSV_URL` | (opcional) URL CSV de la hoja de regiones, la misma de la app | 1 y 2 |
-| `INTERNET_CSV_URL` | (opcional) URL CSV de la hoja de medios de internet | 1 y 2 |
+| `ANTHROPIC_API_KEY` | tu API key de Anthropic (console.anthropic.com → API Keys) | 1 (obligatorio) |
+| `HF_TOKEN` | token de lectura de Hugging Face (huggingface.co → Settings → Access Tokens) | 2 (opcional: descarga más rápida) |
+| `REGIONES_CSV_URL` | (opcional) otra hoja de Regiones; por defecto usa la del libro «fórmulas» | 1 y 2 |
+| `INTERNET_CSV_URL` | (opcional) otra hoja de Internet | 1 y 2 |
 
-3. Activa el interruptor **«Acceso del notebook»** de cada secreto.
-4. Las celdas los leen con `google.colab.userdata.get(...)`; nunca se imprimen.
+3. Activa **«Acceso del notebook»** en cada secreto.
+4. Las celdas los leen con `google.colab.userdata.get(...)` y nunca los imprimen.
 
-No pegues la clave en el código ni en el chat; si alguna quedó expuesta, revócala y crea otra.
+Si una clave quedó expuesta (en un chat, en el código o en una captura), revócala y crea otra.
 
-## Cómo agrupa y clasifica
+## Qué cambió frente a la versión anterior de la celda de GPU
 
-1. Reglas locales (sin IA): duplicadas (mismo Medio + Web Ext; Radio/TV mismo medio + hora),
-   notas ya clasificadas en el consolidado del día (opcional), **Foto** (Neutro / Foto) y
-   **contenido relacionado** en Internet (No aplica / Cont relacionado).
-2. TF-IDF (scikit-learn, ya viene en Colab: sin descargas) agrupa las noticias iguales o similares
-   sin contar la marca, los alias ni los voceros (umbral ajustable, 0,40 por defecto: la misma nota
-   replicada da ~0,85; el mismo hecho redactado distinto ~0,4; temas distintos ~0).
-3. El modelo clasifica **un representante por grupo** (con los titulares de los demás) y todo el grupo
-   recibe el mismo tono y subtema.
-4. Pase de unificación: los subtemas que son el mismo hecho quedan con el mismo nombre
-   (el tono puede variar entre grupos distintos, como en la skill). Subtemas de más de 8 palabras se acortan.
-5. Los casos dudosos van a la hoja **«Revisar IA»** del Excel.
+- **El modelo carga en segundo plano** apenas se ejecuta la celda; el encabezado muestra GB descargados,
+  velocidad y cuándo queda listo. Se puede pulsar «Ejecutar» antes: la clasificación espera al modelo.
+- Modelo por defecto **Qwen3-4B-Instruct-2507** (más preciso que Qwen3-4B en modo sin razonamiento).
+  `bitsandbytes` solo se instala si eliges un modelo 4-bit. Instalación con `uv`, solo de lo que falta.
+- 8 prompts en paralelo por defecto (antes 4) y sin truncar el prompt (cortaba la orden de responder).
+- Cada grupo de notas similares se clasifica con los titulares de las demás notas del grupo.
+- Correcciones: las reglas de tono ahora sí incluyen el nombre del cliente (antes llegaba `'{cliente}'`
+  literal), «Alcaldía Mayor/Local» ya no se vuelve «Alcaldía de Mayor», «meta», «valle» y «cesar» ya no se
+  ponen en mayúscula, las siglas (DIAN, SENA) se respetan, y si Google Sheets no responde el proceso sigue
+  con un aviso en vez de fallar.
+- Compatible con pandas 3 si Colab lo actualiza.
 
-## Arranque rápido
+## Celda de Haiku
 
-- La interfaz aparece en segundos: es HTML propio (no widgets), con barra de avance y cronómetro
-  que corren en el navegador, así que no se congelan mientras Python trabaja.
-- Solo se instala lo que Colab no trae, con `uv`. Nada de vLLM ni modelos de embeddings.
-- Celda 2: el modelo se descarga y carga **en segundo plano** mientras llenas el formulario; el
-  encabezado muestra los GB descargados, la velocidad y cuándo queda listo en la GPU. Si le das
-  «Procesar» antes, la limpieza avanza y la clasificación espera al modelo.
-- Celda 2: Qwen3-4B-Instruct-2507 en fp16 (~8 GB, cabe en la T4) o Qwen3-1.7B (~3,4 GB, carga más rápido).
-
-## Memoria de la GPU (celda 2)
-
-La generación calcula las probabilidades solo del último token (no de todo el texto), arma los lotes
-por cantidad de tokens (`TOKENS_POR_LOTE`) y, si aun así la GPU se queda sin memoria, parte el lote
-a la mitad y reintenta. Así se evita el error `CUDA out of memory`.
+- **Rápido**: sin razonamiento, esfuerzo bajo (lo más económico). **Preciso**: razonamiento adaptativo.
+- Las peticiones van en paralelo; los resultados muestran llamadas, tokens y costo aproximado.

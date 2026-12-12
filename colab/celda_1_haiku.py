@@ -607,7 +607,7 @@ GRUPOS_POR_REVISION = 8
 
 # Contraseña para procesar. Aquí solo va su huella (scrypt con sal aleatoria), nunca la contraseña:
 # con la huella no se puede saber cuál es. Vacío = no pide contraseña.
-CONTRASENA_HUELLA = ""
+CONTRASENA_HUELLA = "scrypt$b96b119be8a2a409d68c84db0dd512e9$7aadfe586566cac99d8dbf6c61a6676e7af993a7fc4543fca820903a0d8b164c"
 
 CATALOGO_MODELOS = {
     "haiku|rapido": {"etiqueta": "Claude Haiku 5.5 · Rápido (sin razonamiento, el más económico)"},

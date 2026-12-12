@@ -122,6 +122,8 @@ _T_INICIO_CELDA = time.time()
 _instalar_y_preparar()
 
 import gc
+import hmac
+import hashlib
 import html
 import json
 import base64
@@ -1314,10 +1316,41 @@ def cb_procesar_noticias(config: dict):
         return JSON({"ok": False, "error": f"{e}", "detalle": f"{type(e).__name__} en {os.path.basename(donde.filename)}:{donde.lineno}"})
 
 
+MAX_INTENTOS_CONTRASENA = 5
+_INTENTOS_CONTRASENA = {"fallidos": 0}
+
+
+def verificar_contrasena(texto: str):
+    """None si se puede procesar; si no, el mensaje de error. Compara la huella scrypt en tiempo constante."""
+    huella = str(globals().get("CONTRASENA_HUELLA") or "").strip()
+    if not huella:
+        return None
+    if _INTENTOS_CONTRASENA["fallidos"] >= MAX_INTENTOS_CONTRASENA:
+        return "Demasiados intentos fallidos. Vuelve a ejecutar la celda para intentarlo de nuevo."
+    if not texto:
+        return "Escribe la contraseña para procesar."
+    try:
+        _, sal_hex, esperado = huella.split("$")
+        calculada = hashlib.scrypt(texto.encode("utf-8"), salt=bytes.fromhex(sal_hex), n=2 ** 14, r=8, p=1, dklen=32).hex()
+    except ValueError:
+        return "La huella de la contraseña en la celda no es válida."
+    if hmac.compare_digest(calculada, esperado):
+        _INTENTOS_CONTRASENA["fallidos"] = 0
+        return None
+    _INTENTOS_CONTRASENA["fallidos"] += 1
+    time.sleep(1.5)
+    quedan = MAX_INTENTOS_CONTRASENA - _INTENTOS_CONTRASENA["fallidos"]
+    return (f"Contraseña incorrecta · quedan {quedan} intentos" if quedan
+            else "Demasiados intentos fallidos. Vuelve a ejecutar la celda para intentarlo de nuevo.")
+
+
 def _procesar_noticias(config: dict):
     raw_bytes = _ESTADO.get("raw_bytes")
     if not raw_bytes:
         return {"ok": False, "error": "Primero sube un archivo .xlsx."}
+    error_clave = verificar_contrasena(str(config.get("contrasena") or ""))
+    if error_clave:
+        return {"ok": False, "error": error_clave, "es_clave": True}
 
     t0 = time.time()
     _ESTADO["avisos"] = []
@@ -1645,9 +1678,6 @@ if EN_COLAB:
     colab_output.register_callback(f"cb_descargar_colab_{PREFIJO_CB}", cb_descargar_colab)
     colab_output.register_callback(f"cb_estado_motor_{PREFIJO_CB}", cb_estado_motor)
     colab_output.register_callback(f"cb_precargar_{PREFIJO_CB}", cb_precargar)
-    if "motor_desbloquear" in globals():
-        colab_output.register_callback(f"cb_desbloquear_{PREFIJO_CB}",
-                                       lambda contrasena: JSON(motor_desbloquear(str(contrasena or ""))))
 
 # ==============================================================================
 # AGRUPACIÓN Y CONSISTENCIA AL ESTILO API_2_GRILL
@@ -2061,13 +2091,6 @@ _PLANTILLA_HTML = r"""
   .motor-dot.ok { background: #34d399; animation: none; }
   .motor-dot.err { background: #f87171; animation: none; }
   @keyframes pulseW { 0% { opacity: 1; } 50% { opacity: .35; } 100% { opacity: 1; } }
-  .lock { display: none; margin-top: 8px; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .lock input { width: 260px; background: rgba(255,255,255,.95); border: 1px solid rgba(255,255,255,.4); color: #0f172a;
-    border-radius: 9px; padding: 8px 11px; font-size: 13px; outline: none; }
-  .lock button { border: none; border-radius: 9px; padding: 8px 14px; font-size: 12.5px; font-weight: 700; cursor: pointer;
-    background: #fbbf24; color: #1f2937; }
-  .lock button:disabled { opacity: .6; cursor: wait; }
-  .lock-msg { font-size: 12px; font-weight: 600; color: #fecaca; }
   .motor-bar { height: 5px; border-radius: 999px; background: rgba(255,255,255,.15); margin-top: 7px; overflow: hidden; display: none; }
   .motor-bar div { height: 100%; width: 0%; background: linear-gradient(90deg, #60a5fa, #34d399); transition: width .4s ease; }
   .motor-bar.indet div { width: 35% !important; animation: indet 1.3s ease-in-out infinite; }
@@ -2101,7 +2124,7 @@ _PLANTILLA_HTML = r"""
 
   label.lbl { display: block; font-size: 11.5px; font-weight: 700; color: #334155; margin: 8px 0 4px; }
   .hint { font-size: 11px; color: var(--muted); font-weight: 400; margin-left: 4px; }
-  input[type="text"], input[type="number"], textarea, select { width: 100%; background: var(--surface-2); color: var(--text);
+  input[type="text"], input[type="number"], input[type="password"], textarea, select { width: 100%; background: var(--surface-2); color: var(--text);
     border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; font-size: 12.5px; outline: none;
     transition: border-color .18s, box-shadow .18s, background .18s; }
   input:focus, textarea:focus, select:focus { border-color: var(--brand); background: #fff; box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
@@ -2124,6 +2147,11 @@ _PLANTILLA_HTML = r"""
   .btn-primary:hover:not(:disabled) { opacity: .94; }
   .btn-primary:active:not(:disabled) { transform: scale(.992); }
   .btn-primary:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+  .run-row { display: flex; gap: 10px; align-items: flex-end; margin-top: 10px; }
+  .run-row .btn-primary { margin-top: 0; flex: 1; }
+  .clave-proc { width: 280px; flex-shrink: 0; }
+  .clave-proc .lbl { margin-top: 0; }
+  .clave-proc input { padding: 11px 12px; }
   .btn-note { font-size: 11px; color: var(--muted); text-align: center; margin-top: 5px; }
   .btn-note:empty { display: none; }
 
@@ -2199,12 +2227,6 @@ _PLANTILLA_HTML = r"""
     <div class="motor">
       <div class="motor-line"><span class="motor-dot" id="motorDot"></span><span id="motorTxt">Consultando __MOTOR__…</span></div>
       <div class="motor-bar" id="motorBar"><div id="motorFill"></div></div>
-      <div class="lock" id="lockBox">
-        <input type="password" id="claveCelda" placeholder="Contraseña de la celda" autocomplete="off"
-               onkeydown="if (event.key === 'Enter') desbloquear()" />
-        <button id="btnDesbloquear" onclick="desbloquear()">🔓 Desbloquear</button>
-        <span class="lock-msg" id="lockMsg"></span>
-      </div>
     </div>
   </div>
 
@@ -2297,7 +2319,9 @@ _PLANTILLA_HTML = r"""
       </div>
     </details>
 
+    <div class="run-row">__CAMPO_CLAVE__
     <button class="btn-primary" id="btnProcesar" disabled onclick="iniciarProcesamiento()">🚀 Ejecutar limpieza y clasificación</button>
+    </div>
     <div class="btn-note" id="btnNote">Sube un archivo .xlsx para empezar</div>
 
     <div class="progress-panel" id="progressWrap">
@@ -2355,7 +2379,7 @@ _PLANTILLA_HTML = r"""
   const $ = (id) => document.getElementById(id);
   const dropzone = $('dropzone'), fileInput = $('fileInput'), btnProcesar = $('btnProcesar');
   let archivoListo = false, modoEstructura = 'estandar';
-  let timerInterval = null, timerStart = 0, procesando = false, sondeo = null, motorListo = false, bloqueado = false;
+  let timerInterval = null, timerStart = 0, procesando = false, sondeo = null, motorListo = false;
 
   async function llamar(nombre, args) {
     const r = await google.colab.kernel.invokeFunction(cb(nombre), args || [], {});
@@ -2370,11 +2394,7 @@ _PLANTILLA_HTML = r"""
     dot.className = 'motor-dot' + (d.error ? ' err' : (d.listo ? ' ok' : ''));
     $('motorTxt').textContent = d.error ? ('⚠️ ' + d.error) : (d.msg || 'Preparando…');
     motorListo = !!d.listo;
-    bloqueado = !!d.bloqueado;
-    $('lockBox').style.display = bloqueado ? 'flex' : 'none';
-    $('lockMsg').textContent = d.msg_clave || '';
-    btnProcesar.disabled = !archivoListo || bloqueado || procesando;
-    if (d.listo || d.error || bloqueado) { bar.style.display = 'none'; }
+    if (d.listo || d.error) { bar.style.display = 'none'; }
     else {
       bar.style.display = 'block';
       if (d.pct === null || d.pct === undefined) { bar.classList.add('indet'); }
@@ -2388,25 +2408,16 @@ _PLANTILLA_HTML = r"""
     try {
       const d = await llamar('estado_motor');
       pintarMotor(d);
-      if (!d.listo && !d.error && !d.bloqueado) sondeo = setTimeout(consultarMotor, 900);
+      if (!d.listo && !d.error) sondeo = setTimeout(consultarMotor, 900);
     } catch (e) { sondeo = setTimeout(consultarMotor, 2500); }
   }
   async function cambiarModelo() {
     try { pintarMotor(await llamar('precargar', [$('modelo').value])); } catch (e) {}
     if (!sondeo) consultarMotor();
   }
-  async function desbloquear() {
-    const campo = $('claveCelda'), boton = $('btnDesbloquear');
-    if (!campo.value) { $('lockMsg').textContent = 'Escribe la contraseña'; return; }
-    boton.disabled = true; $('lockMsg').textContent = 'Verificando…';
-    try { const d = await llamar('desbloquear', [campo.value]); campo.value = ''; pintarMotor(d); }
-    catch (e) { $('lockMsg').textContent = 'No se pudo verificar: ' + e; }
-    boton.disabled = false;
-  }
   function actualizarNota() {
     const n = $('btnNote');
     if (procesando) { n.textContent = ''; return; }
-    if (bloqueado) { n.textContent = '🔒 Escribe la contraseña de la celda (arriba) para poder ejecutar'; return; }
     if (!archivoListo) n.textContent = 'Sube un archivo .xlsx para empezar';
     else if (!motorListo) n.textContent = 'Puedes ejecutar ya: la limpieza arranca y la clasificación espera a que el modelo termine de cargar';
     else n.textContent = '';
@@ -2482,7 +2493,7 @@ _PLANTILLA_HTML = r"""
         data.columnas.forEach(c => { selT.add(new Option(c, c, false, c === data.col_titulo)); selR.add(new Option(c, c, false, c === data.col_resumen)); });
         $('estructuraBox').style.display = 'block';
         archivoListo = true;
-        btnProcesar.disabled = bloqueado;
+        btnProcesar.disabled = false;
         actualizarNota();
       } catch (err) { infoEl.style.display = 'none'; mostrarError('Error comunicando con Colab: ' + err); }
     };
@@ -2492,9 +2503,10 @@ _PLANTILLA_HTML = r"""
   async function iniciarProcesamiento() {
     limpiarError();
     if (!archivoListo) { mostrarError('Primero sube un archivo .xlsx.'); return; }
-    if (bloqueado) { mostrarError('La celda está protegida: escribe la contraseña arriba y pulsa Desbloquear.'); $('claveCelda').focus(); return; }
     const cliente = $('cliente').value.trim();
     if (!cliente) { mostrarError('Debes ingresar el nombre de la Marca o Cliente Principal.'); $('cliente').focus(); return; }
+    const campoClave = $('claveProceso');
+    if (campoClave && !campoClave.value) { mostrarError('Escribe la contraseña para procesar.'); campoClave.focus(); return; }
     btnProcesar.disabled = true;
     procesando = true;
     actualizarNota();
@@ -2511,6 +2523,7 @@ _PLANTILLA_HTML = r"""
       max_temas: parseInt($('maxTemas').value || '25', 10),
       notas_por_paquete: parseInt($('notasPorPaquete').value || '__NOTAS_DEFECTO__', 10),
       batch_size: parseInt($('batchSize').value || '8', 10),
+      contrasena: campoClave ? campoClave.value : '',
       analizadas_url: $('analizadasUrl').value, regiones_url: $('regionesUrl').value, internet_url: $('internetUrl').value,
     };
     let data = null;
@@ -2520,6 +2533,7 @@ _PLANTILLA_HTML = r"""
     procesando = false;
     btnProcesar.disabled = false;
     consultarMotor();
+    if (!data.ok && data.es_clave) { $('progressWrap').style.display = 'none'; mostrarError(data.error); $('claveProceso').focus(); actualizarNota(); return; }
     if (!data.ok) { $('progPulse').classList.add('done'); mostrarError(data.error, data.detalle); actualizarNota(); return; }
 
     window.actualizarProgreso({ pct: 100, msg: '¡Limpieza y clasificación completadas!', fase: 5, sub_pct: 100, sub_msg: 'Listo en ' + data.duracion + ' · ' + data.nombre_salida });
@@ -2589,6 +2603,10 @@ def _html_interfaz():
         "__URL_INTERNET__": html.escape(_ESTADO["internet_url_default"]),
         "__PASO1__": "Modelo GPU" if MOTOR == "gpu" else "API Haiku",
         "__PFX__": PREFIJO_CB,
+        "__CAMPO_CLAVE__": ('<div class="clave-proc"><label class="lbl">🔒 Contraseña para procesar *</label>'
+                            '<input type="password" id="claveProceso" autocomplete="new-password" '
+                            'placeholder="Pídesela a quien administra" /></div>')
+                           if str(globals().get("CONTRASENA_HUELLA") or "").strip() else "",
     }
     salida = _PLANTILLA_HTML
     for k, v in reemplazos.items():

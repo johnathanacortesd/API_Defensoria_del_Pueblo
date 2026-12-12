@@ -1,13 +1,16 @@
 # @title ✻ Dossier → Limpieza + Tono y Subtema con modelo abierto en GPU (Qwen3, Apache-2.0) { display-mode: "form" }
 # Una sola celda. Requiere GPU: Entorno de ejecución → Cambiar tipo de entorno → T4 GPU.
-# Usa vLLM (lotes continuos + JSON guiado) para exprimir la GPU; si vLLM no arranca, cae a transformers 4-bit.
-MODELO_LLM = "auto"  # @param ["auto", "Qwen/Qwen3-14B-AWQ", "Qwen/Qwen3-8B-AWQ", "Qwen/Qwen3-32B-AWQ"]
-USO_GPU = 0.85  # @param {type:"slider", min:0.6, max:0.92, step:0.01}
+# Por defecto NO instala nada pesado: usa transformers + PyTorch que ya trae Colab y Qwen3-4B-Instruct-2507
+# en fp16 (cabe completo en la T4). Con MOTOR = "vLLM" clasifica más rápido, pero instala vLLM (~2-4 min).
+MOTOR = "transformers (arranque rápido)"  # @param ["transformers (arranque rápido)", "vLLM (clasifica más rápido, instala ~3 min)"]
+MODELO_LLM = "Qwen/Qwen3-4B-Instruct-2507"  # @param ["Qwen/Qwen3-4B-Instruct-2507", "Qwen/Qwen3-8B", "Qwen/Qwen3-14B-AWQ"]
+# Qwen3-8B (fp16) necesita ≥ 20 GB de GPU con transformers; Qwen3-14B-AWQ solo funciona con vLLM.
+LOTE_GPU = 16  # @param {type:"slider", min:4, max:48, step:4}
 
 # =====================================================================
-# 0. GPU, INSTALACIÓN SILENCIOSA Y SECRETOS
+# 0. GPU, INSTALACIÓN MÍNIMA Y SECRETOS
 # =====================================================================
-import os, sys, time, threading, subprocess, gc, html as _html
+import os, sys, time, threading, subprocess, gc, shutil, importlib.util, html as _html
 from IPython.display import display, HTML
 
 _T0 = time.time()
@@ -23,11 +26,17 @@ def _estado(msg, pct):
         f'<div style="width:{pct}%;height:100%;background:#d97757"></div></div></div>'))
 
 
-def _pip(*paquetes):
-    r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", *paquetes],
-                       capture_output=True, text=True)
+def _instalar(paquetes, solo_faltantes=True):
+    """uv (segundos) o pip; por defecto solo instala los módulos que no estén."""
+    faltan = [pip for mod, pip in paquetes if not solo_faltantes or importlib.util.find_spec(mod) is None]
+    if not faltan:
+        return True
+    cmd = (["uv", "pip", "install", "--system", "-q"] if shutil.which("uv")
+           else [sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check"])
+    r = subprocess.run(cmd + faltan, capture_output=True, text=True)
     if r.returncode != 0:
-        print("⚠️ pip:", r.stderr[-600:])
+        print("⚠️ instalación:", r.stderr[-600:])
+    importlib.invalidate_caches()
     return r.returncode == 0
 
 
@@ -37,13 +46,17 @@ if _gpu.returncode != 0 or not _gpu.stdout.strip():
     raise SystemExit("No hay GPU. Ve a Entorno de ejecución → Cambiar tipo de entorno de ejecución → T4 GPU.")
 GPU_NOMBRE, _vram = [x.strip() for x in _gpu.stdout.strip().splitlines()[0].split(",")]
 VRAM_GB = int(_vram) / 1024
-if "torch" in sys.modules and "vllm" not in sys.modules:
-    print("ℹ️ Si vLLM falla al importar, reinicia la sesión (Entorno de ejecución → Reiniciar sesión) y vuelve a correr la celda.")
+USAR_VLLM = MOTOR.startswith("vLLM")
 
-_estado(f"GPU {GPU_NOMBRE} ({VRAM_GB:.0f} GB). Instalando vLLM y dependencias (3–6 min la primera vez)…", 5)
-_VLLM_OK = _pip("vllm")
-_pip("python-calamine", "xlsxwriter", "openpyxl", "unidecode", "sentence-transformers", "ipywidgets",
-     "bitsandbytes", "accelerate")
+_estado(f"GPU {GPU_NOMBRE} ({VRAM_GB:.0f} GB). Revisando paquetes…", 5)
+_instalar([("python_calamine", "python-calamine"), ("xlsxwriter", "xlsxwriter"), ("openpyxl", "openpyxl"),
+           ("unidecode", "unidecode"), ("sklearn", "scikit-learn"), ("ipywidgets", "ipywidgets"),
+           ("transformers", "transformers"), ("accelerate", "accelerate")])
+if USAR_VLLM and importlib.util.find_spec("vllm") is None:
+    _estado("Instalando vLLM con uv (solo la primera vez en esta sesión, ~2-4 min)…", 10)
+    if not _instalar([("vllm", "vllm")]):
+        print("⚠️ vLLM no se instaló; se usa transformers.")
+        USAR_VLLM = False
 
 
 def _secreto(nombre):
@@ -60,80 +73,64 @@ SECRETOS = {k: _secreto(k) for k in ("HF_TOKEN", "REGIONES_CSV_URL", "INTERNET_C
 if SECRETOS["HF_TOKEN"]:
     os.environ["HF_TOKEN"] = SECRETOS["HF_TOKEN"]
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
-os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"   # motor en el mismo proceso: estable en notebooks
+os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
 os.environ.setdefault("VLLM_LOGGING_LEVEL", "WARNING")
 
-DISPOSITIVO_EMB = "cuda"
-MODELO_EMBEDDINGS = "BAAI/bge-m3"          # MIT, multilingüe, para agrupar noticias iguales/similares
-TAM_LOTE = 1                               # una nota (grupo) por petición: vLLM las procesa en paralelo
+TAM_LOTE = 1                 # un grupo de notas por petición; la GPU procesa muchas peticiones a la vez
 LIMITE_RESUMEN = 1800
 MAX_SUBTEMAS_PROMPT = 80
-MAX_SUBTEMAS_UNIFICAR = 250
+MAX_SUBTEMAS_UNIFICAR = 150
+MAX_LEN = 12288
 
 # =====================================================================
-# MOTOR: Qwen3 (Apache-2.0) con vLLM — JSON guiado por esquema, sin "thinking"
+# MOTOR: Qwen3 (Apache-2.0) en la GPU — transformers (por defecto) o vLLM
 # =====================================================================
 import json as _json
 import re as _re
 from collections import Counter as _Counter
+import torch
 
-if MODELO_LLM == "auto":
-    _candidatos = ["Qwen/Qwen3-32B-AWQ", "Qwen/Qwen3-14B-AWQ"] if VRAM_GB >= 38 else ["Qwen/Qwen3-14B-AWQ", "Qwen/Qwen3-8B-AWQ"]
-else:
-    _candidatos = [MODELO_LLM] + (["Qwen/Qwen3-8B-AWQ"] if MODELO_LLM != "Qwen/Qwen3-8B-AWQ" else [])
-MAX_LEN = 12288 if VRAM_GB < 20 else 16384
 USO = _Counter()
-_LLM = {"tipo": None, "obj": None, "tok": None, "modelo": None}
+_LLM = {"tipo": None, "obj": None, "tok": None, "modelo": MODELO_LLM}
+_FP = torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
+
+
+def _cargar_transformers(modelo):
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    tok = AutoTokenizer.from_pretrained(modelo, padding_side="left")
+    m = AutoModelForCausalLM.from_pretrained(modelo, torch_dtype=_FP, device_map="cuda",
+                                             attn_implementation="sdpa")
+    m.eval()
+    return m, tok
 
 
 def _cargar_vllm(modelo):
     from vllm import LLM
-    import torch
     cap = torch.cuda.get_device_capability()
     return LLM(model=modelo, dtype="half" if cap[0] < 8 else "auto",
                quantization="awq" if cap[0] < 8 and "AWQ" in modelo else None,
-               gpu_memory_utilization=USO_GPU, max_model_len=MAX_LEN, max_num_seqs=48,
-               enable_prefix_caching=True, trust_remote_code=False, seed=0)
+               gpu_memory_utilization=0.88, max_model_len=MAX_LEN, max_num_seqs=48,
+               enable_prefix_caching=True, seed=0)
 
 
-def _cargar_transformers():
-    import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
-    modelo = "Qwen/Qwen3-8B"
-    tok = AutoTokenizer.from_pretrained(modelo, padding_side="left")
-    m = AutoModelForCausalLM.from_pretrained(
-        modelo, device_map="cuda",
-        quantization_config=BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
-                                               bnb_4bit_compute_dtype=torch.float16))
-    return m, tok, modelo
-
-
-_estado("Cargando el modelo en la GPU (la primera vez descarga los pesos)…", 40)
-_errores_carga = []
-if _VLLM_OK:
-    for _m in _candidatos:
-        try:
-            _estado(f"Cargando {_m} con vLLM…", 50)
-            _LLM.update(tipo="vllm", obj=_cargar_vllm(_m), modelo=_m)
-            break
-        except Exception as _e:
-            _errores_carga.append(f"{_m}: {type(_e).__name__}: {str(_e)[:200]}")
-            _LLM.update(tipo=None, obj=None)
-            gc.collect()
-            try:
-                import torch
-                torch.cuda.empty_cache()
-            except Exception:
-                pass
+_estado(f"Cargando {MODELO_LLM} en la GPU (descarga en paralelo la primera vez)…", 30)
+if USAR_VLLM:
+    try:
+        _LLM.update(tipo="vllm", obj=_cargar_vllm(MODELO_LLM))
+    except Exception as _e:
+        print("⚠️ vLLM no arrancó (", type(_e).__name__, str(_e)[:200], "); se usa transformers.")
+        _LLM.update(tipo=None, obj=None)
+        gc.collect()
+        torch.cuda.empty_cache()
 if _LLM["tipo"] is None:
-    for _err in _errores_carga:
-        print("⚠️ vLLM:", _err)
-    _estado("vLLM no arrancó; cargando Qwen3-8B en 4-bit con transformers (más lento)…", 60)
-    _mod, _tok, _nom = _cargar_transformers()
-    _LLM.update(tipo="hf", obj=_mod, tok=_tok, modelo=_nom)
+    if "AWQ" in _LLM["modelo"] or ("8B" in _LLM["modelo"] and VRAM_GB < 20):
+        print(f"ℹ️ {_LLM['modelo']} no corre con transformers en esta GPU; se usa Qwen3-4B-Instruct-2507.")
+        _LLM["modelo"] = "Qwen/Qwen3-4B-Instruct-2507"
+    _mod, _tok = _cargar_transformers(_LLM["modelo"])
+    _LLM.update(tipo="hf", obj=_mod, tok=_tok)
 
 NOMBRE_MOTOR = _LLM["modelo"].split("/")[-1]
-MOTOR_DETALLE = (f"{_LLM['modelo']} · {'vLLM' if _LLM['tipo'] == 'vllm' else 'transformers 4-bit'} · "
+MOTOR_DETALLE = (f"{_LLM['modelo']} · {'vLLM' if _LLM['tipo'] == 'vllm' else 'transformers ' + str(_FP).split('.')[-1]} · "
                  f"GPU {GPU_NOMBRE} · licencia Apache-2.0")
 
 
@@ -157,23 +154,37 @@ def _conversacion(system, user, schema):
 
 def _parsear(texto):
     texto = _re.sub(r"<think>.*?</think>", "", texto or "", flags=_re.S).strip()
-    try:
-        return _json.loads(texto)
-    except Exception:
-        m = _re.search(r"\{.*\}", texto, _re.S)
-        if m:
+    for cand in (texto, (_re.search(r"\{.*\}", texto, _re.S) or [None])[0]):
+        if cand:
             try:
-                return _json.loads(m.group(0))
+                return _json.loads(cand)
             except Exception:
                 pass
     USO["fallos"] += 1
     return None
 
 
-def _params(schema, max_tokens):
+def _tok():
+    return _LLM["obj"].get_tokenizer() if _LLM["tipo"] == "vllm" else _LLM["tok"]
+
+
+def _prompt(conv, limite):
+    """Texto del chat (sin «thinking»), recortando el mensaje del usuario si pasa del contexto."""
+    tok = _tok()
+    for _ in range(3):
+        txt = tok.apply_chat_template(conv, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+        n = len(tok(txt, add_special_tokens=False)["input_ids"])
+        if n <= limite:
+            return txt, n
+        sobra = int((n - limite) * 3.2) + 200
+        conv[1]["content"] = conv[1]["content"][:max(500, len(conv[1]["content"]) - sobra)]
+    return txt, n
+
+
+def _params_vllm(schema, max_tokens):
     from vllm import SamplingParams
-    base = dict(temperature=0.0, max_tokens=max_tokens, repetition_penalty=1.05)
-    try:  # vLLM ≥ 0.11
+    base = dict(temperature=0.0, max_tokens=max_tokens)
+    try:
         from vllm.sampling_params import StructuredOutputsParams
         return SamplingParams(structured_outputs=StructuredOutputsParams(json=schema), **base)
     except Exception:
@@ -181,58 +192,61 @@ def _params(schema, max_tokens):
         return SamplingParams(guided_decoding=GuidedDecodingParams(json=schema), **base)
 
 
-def _recortar(conv, limite):
-    """Evita pasar del contexto del modelo: recorta el mensaje del usuario si hace falta."""
-    tok = _LLM["obj"].get_tokenizer() if _LLM["tipo"] == "vllm" else _LLM["tok"]
-    try:
-        ids = tok.apply_chat_template(conv, tokenize=True, add_generation_prompt=True, enable_thinking=False)
-        n = len(ids["input_ids"]) if hasattr(ids, "keys") else len(ids)
-    except Exception:
-        n = sum(len(m["content"]) for m in conv) // 3
-    if n > limite:
-        sobra = int((n - limite) * 3.2) + 200
-        conv[1]["content"] = conv[1]["content"][:max(500, len(conv[1]["content"]) - sobra)]
-    return conv
-
-
 def motor_lote(peticiones, avance=None):
-    """Lista de (system, user, esquema) → lista de dicts. Todas las peticiones van en lote a la GPU."""
+    """Lista de (system, user, esquema) → lista de dicts. Lotes en la GPU ordenados por longitud."""
+    global LOTE_GPU
     if not peticiones:
         return []
-    max_out = 700 if peticiones[0][2] is ESQUEMA_LOTE else 3000
-    convs = [_recortar(_conversacion(*p), MAX_LEN - max_out - 64) for p in peticiones]
-    res, t0, bloque = [], time.time(), 64
-    for i in range(0, len(convs), bloque):
-        parte = convs[i:i + bloque]
-        if _LLM["tipo"] == "vllm":
-            sal = _LLM["obj"].chat(parte, _params(peticiones[i][2], max_out), use_tqdm=False,
-                                   chat_template_kwargs={"enable_thinking": False})
-            for o in sal:
+    max_out = 220 if peticiones[0][2] is ESQUEMA_LOTE else 3000
+    prompts = [_prompt(_conversacion(*p), MAX_LEN - max_out - 64) for p in peticiones]
+    res, t0, hechas = [None] * len(prompts), time.time(), 0
+    if _LLM["tipo"] == "vllm":
+        sp = _params_vllm(peticiones[0][2], max_out)
+        orden = list(range(len(prompts)))
+        for i in range(0, len(orden), 64):
+            idx = orden[i:i + 64]
+            sal = _LLM["obj"].generate([prompts[j][0] for j in idx], sp, use_tqdm=False)
+            for j, o in zip(idx, sal):
                 USO["tok_out"] += len(o.outputs[0].token_ids)
-                res.append(_parsear(o.outputs[0].text))
-        else:
-            import torch
-            tok, mod = _LLM["tok"], _LLM["obj"]
-            for j in range(0, len(parte), 8):
-                textos = [tok.apply_chat_template(c, tokenize=False, add_generation_prompt=True, enable_thinking=False)
-                          for c in parte[j:j + 8]]
-                enc = tok(textos, return_tensors="pt", padding=True).to("cuda")
+                res[j] = _parsear(o.outputs[0].text)
+            hechas += len(idx)
+            if avance:
+                avance(hechas, len(prompts))
+    else:
+        tok, mod = _LLM["tok"], _LLM["obj"]
+        pad = tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id
+        orden = sorted(range(len(prompts)), key=lambda j: -prompts[j][1])
+        i = 0
+        while i < len(orden):
+            # tamaño del lote según la longitud (cuida la memoria de la T4)
+            largo = prompts[orden[i]][1] + max_out
+            tam = max(1, min(LOTE_GPU, int(LOTE_GPU * 3000 / max(largo, 1))))
+            idx = orden[i:i + tam]
+            enc = tok([prompts[j][0] for j in idx], return_tensors="pt", padding=True,
+                      add_special_tokens=False).to("cuda")
+            try:
                 with torch.inference_mode():
-                    gen = mod.generate(**enc, max_new_tokens=max_out, do_sample=False,
-                                       pad_token_id=tok.pad_token_id or tok.eos_token_id)
-                for g in gen[:, enc["input_ids"].shape[1]:]:
-                    USO["tok_out"] += int((g != (tok.pad_token_id or tok.eos_token_id)).sum())
-                    res.append(_parsear(tok.decode(g, skip_special_tokens=True)))
-                if avance:
-                    avance(min(len(convs), i + j + 8), len(convs))
-        USO["peticiones"] += len(parte)
-        if avance:
-            avance(min(len(convs), i + bloque), len(convs))
+                    gen = mod.generate(**enc, max_new_tokens=max_out, do_sample=False, pad_token_id=pad,
+                                       temperature=None, top_p=None, top_k=None)
+            except torch.cuda.OutOfMemoryError:
+                torch.cuda.empty_cache()
+                if tam == 1:
+                    raise
+                LOTE_GPU = max(1, tam // 2)
+                continue
+            for j, g in zip(idx, gen[:, enc["input_ids"].shape[1]:]):
+                USO["tok_out"] += int((g != pad).sum())
+                res[j] = _parsear(tok.decode(g, skip_special_tokens=True))
+            i += len(idx)
+            hechas += len(idx)
+            if avance:
+                avance(hechas, len(prompts))
+    USO["peticiones"] += len(prompts)
     USO["seg"] += time.time() - t0
     return res
 
 
-_estado(f"Listo: {MOTOR_DETALLE}. Completa el formulario de abajo.", 100)
+_estado(f"Listo en {int(time.time() - _T0)} s: {MOTOR_DETALLE}. Completa el formulario de abajo.", 100)
 
 # =====================================================================
 # 1. LIMPIEZA (réplica de pipeline.py de la app, sin el cliente fijo)
@@ -1050,49 +1064,50 @@ def _id_txt(v):
 
 
 # =====================================================================
-# 3. AGRUPACIÓN DE NOTICIAS IGUALES / SIMILARES (embeddings multilingües)
+# 3. AGRUPACIÓN DE NOTICIAS IGUALES / SIMILARES (TF-IDF: instantáneo, sin descargas)
 # =====================================================================
-_EMB = {"modelo": None, "nombre": None}
+_STOP_ES = set("""a al algo ante antes como con contra cual cuando de del desde donde durante e el ella ellas ellos
+en entre era es esa ese eso esta este esto fue fueron ha han hasta hay la las le les lo los mas me muy no nos o para
+pero por que se ser si sin sobre su sus tambien tras un una uno unos y ya asi son esta estan sera segun dijo afirmo
+senalo indico aseguro explico agrego cual cuales este estos estas esos esas otro otra otros otras cada todo todos
+toda todas porque mientras hace hoy ayer manana anos ano dias dia""".split())
 
 
-def _modelo_embeddings(nombre, dispositivo):
-    if _EMB["nombre"] != nombre:
-        from sentence_transformers import SentenceTransformer
-        _EMB["modelo"] = SentenceTransformer(nombre, device=dispositivo,
-                                             token=os.environ.get("HF_TOKEN") or None)
-        _EMB["modelo"].max_seq_length = 512
-        if dispositivo == "cuda":
-            _EMB["modelo"].half()
-        _EMB["nombre"] = nombre
-    return _EMB["modelo"]
-
-
-def agrupar_notas(items, umbral, nombre_modelo, dispositivo, avisar=None):
-    """Agrupa por título idéntico y por similitud coseno ≥ umbral (líder-centroide, sin encadenar)."""
+def agrupar_notas(items, umbral, quitar=(), avisar=None):
+    """Agrupa por título idéntico y por similitud TF-IDF (palabras y bigramas, sin la marca/alias/voceros,
+    que inflarían el parecido). Asignación al grupo cuya similitud MEDIA con sus notas ≥ umbral (sin encadenar)."""
     if not items:
         return []
-    textos = [it["titulo"] + ". " + (it["texto"] or it["resumen"])[:900] for it in items]
-    m = _modelo_embeddings(nombre_modelo, dispositivo)
-    emb = m.encode(textos, batch_size=32, normalize_embeddings=True, show_progress_bar=False,
-                   convert_to_numpy=True).astype("float32")
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    quitar = sorted({_sin_tildes(q).lower() for q in quitar if q}, key=len, reverse=True)
+
+    def prep(t):
+        t = _sin_tildes(t).lower()
+        for q in quitar:
+            t = t.replace(q, " ")
+        return t
+    textos = [it["titulo"] + ". " + it["titulo"] + ". " + (it["texto"] or it["resumen"])[:1200] for it in items]
+    try:
+        X = TfidfVectorizer(preprocessor=prep, stop_words=list(_STOP_ES), ngram_range=(1, 2),
+                            sublinear_tf=True, token_pattern=r"(?u)\b\w\w+\b").fit_transform(textos)
+        S = (X @ X.T).toarray()
+    except ValueError:  # textos vacíos
+        S = np.eye(len(items))
     orden = sorted(range(len(items)), key=lambda i: -len(items[i]["texto"] or items[i]["resumen"]))
-    grupos, centroides, por_titulo = [], [], {}
+    grupos, por_titulo = [], {}
     for k, i in enumerate(orden):
         tkey = norm_key(items[i]["titulo"])
         g = por_titulo.get(tkey) if len(tkey) > 25 else None
-        if g is None and centroides:
-            sims = np.stack(centroides) @ emb[i]
-            j = int(np.argmax(sims))
-            if sims[j] >= umbral:
+        if g is None and grupos:
+            medias = [float(S[i, gr].mean()) for gr in grupos]
+            j = int(np.argmax(medias))
+            if medias[j] >= umbral:
                 g = j
         if g is None:
             grupos.append([i])
-            centroides.append(emb[i].copy())
             g = len(grupos) - 1
         else:
             grupos[g].append(i)
-            c = np.mean(emb[grupos[g]], axis=0)
-            centroides[g] = c / (np.linalg.norm(c) + 1e-9)
         if len(tkey) > 25:
             por_titulo.setdefault(tkey, g)
         if avisar and k % 50 == 0:
@@ -1305,8 +1320,8 @@ def procesar(file_bytes, nombre_archivo, cfg, ui):
     etapa("Reglas locales")
 
     # --- 6. agrupación ---
-    ui.paso("agrupar", 28, f"Agrupando {len(pendientes)} notas iguales o similares (embeddings)…")
-    grupos = agrupar_notas(pendientes, cfg["umbral"], MODELO_EMBEDDINGS, DISPOSITIVO_EMB,
+    ui.paso("agrupar", 28, f"Agrupando {len(pendientes)} notas iguales o similares…")
+    grupos = agrupar_notas(pendientes, cfg["umbral"], quitar=[marca, *aliases, *voceros],
                            avisar=lambda f: ui.progreso(28 + int(6 * f)))
     etapa(f"Agrupación ({len(grupos)} grupos)")
 
@@ -1620,7 +1635,7 @@ def lanzar_interfaz():
     ruta = W.Text(description="o ruta", placeholder="/content/Dossier.xlsx  (o /content/drive/MyDrive/…)", style=est,
                   layout=L(width="98%"))
     consol = W.FileUpload(accept=".xlsx", multiple=False, description="Consolidado (opc.)")
-    umbral = W.FloatSlider(value=0.88, min=0.80, max=0.97, step=0.01, description="Similitud grupos",
+    umbral = W.FloatSlider(value=0.40, min=0.20, max=0.95, step=0.01, description="Similitud grupos",
                            style=est, layout=L(width="60%"), readout_format=".2f")
     max_filas = W.BoundedIntText(value=1000, min=10, max=20000, description="Máx. filas", style=est, layout=L(width="260px"))
     boletin = W.Checkbox(value=False, description="Formato boletín (FECHA INFORME / HORA B)", indent=False)

@@ -1,5 +1,5 @@
 # @title ✻ Dossier → Limpieza + Tono y Subtema con Claude Haiku 5.5 { display-mode: "form" }
-# Una sola celda: instala, lee los secretos de Colab (ANTHROPIC_API_KEY y HF_TOKEN), limpia el dossier
+# Una sola celda: instala solo lo que falte (segundos), lee el secreto ANTHROPIC_API_KEY de Colab, limpia el dossier
 # igual que la app, agrupa noticias iguales/similares y Haiku pone tono y subtema. Sin claves en el código.
 ESFUERZO = "medium"  # @param ["low", "medium", "high"]
 PARALELO = 6  # @param {type:"slider", min:1, max:12, step:1}
@@ -24,16 +24,33 @@ def _estado(msg, pct):
         f'<div style="width:{pct}%;height:100%;background:#d97757"></div></div></div>'))
 
 
-def _pip(*paquetes):
-    r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", *paquetes],
-                       capture_output=True, text=True)
+import importlib.util, shutil
+
+
+def _instalar_faltantes(paquetes):
+    """Instala SOLO lo que no trae Colab, con uv (segundos) o pip si no hay uv."""
+    faltan = [pip for mod, pip in paquetes if importlib.util.find_spec(mod) is None]
+    try:  # SDK viejo sin salidas estructuradas (output_config) → se actualiza antes de importarlo
+        from importlib.metadata import version as _ver
+        if int(_ver("anthropic").split(".")[0]) < 1 and "anthropic>=1" not in faltan:
+            faltan.append("anthropic>=1")
+    except Exception:
+        pass
+    if not faltan:
+        return []
+    cmd = (["uv", "pip", "install", "--system", "-q"] if shutil.which("uv")
+           else [sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check"])
+    r = subprocess.run(cmd + faltan, capture_output=True, text=True)
     if r.returncode != 0:
-        print("⚠️ pip:", r.stderr[-600:])
+        print("⚠️ instalación:", r.stderr[-600:])
+    importlib.invalidate_caches()
+    return faltan
 
 
-_estado("Instalando paquetes (silencioso)…", 10)
-_pip("-U", "anthropic")
-_pip("python-calamine", "xlsxwriter", "openpyxl", "unidecode", "sentence-transformers", "ipywidgets")
+_estado("Revisando paquetes…", 10)
+_faltaban = _instalar_faltantes([("anthropic", "anthropic>=1"), ("python_calamine", "python-calamine"),
+                                 ("xlsxwriter", "xlsxwriter"), ("openpyxl", "openpyxl"), ("unidecode", "unidecode"),
+                                 ("sklearn", "scikit-learn"), ("ipywidgets", "ipywidgets")])
 _estado("Leyendo secretos de Colab…", 70)
 
 
@@ -47,20 +64,9 @@ def _secreto(nombre):
         return v.strip() if v else None
 
 
-SECRETOS = {k: _secreto(k) for k in ("ANTHROPIC_API_KEY", "HF_TOKEN", "REGIONES_CSV_URL", "INTERNET_CSV_URL")}
+SECRETOS = {k: _secreto(k) for k in ("ANTHROPIC_API_KEY", "REGIONES_CSV_URL", "INTERNET_CSV_URL")}
 if not SECRETOS["ANTHROPIC_API_KEY"]:
     raise SystemExit("Falta el secreto ANTHROPIC_API_KEY (panel 🔑 de Colab, con «Acceso del notebook» activado).")
-if SECRETOS["HF_TOKEN"]:
-    os.environ["HF_TOKEN"] = SECRETOS["HF_TOKEN"]
-os.environ["TOKENIZERS_PARALLELISM"] = "false"
-
-try:
-    import torch
-    DISPOSITIVO_EMB = "cuda" if torch.cuda.is_available() else "cpu"
-except Exception:
-    DISPOSITIVO_EMB = "cpu"
-# Embeddings para agrupar noticias iguales/similares (licencias MIT / Apache-2.0)
-MODELO_EMBEDDINGS = "BAAI/bge-m3" if DISPOSITIVO_EMB == "cuda" else "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
 LIMITE_RESUMEN = 2500
 MAX_SUBTEMAS_PROMPT = 200
 MAX_SUBTEMAS_UNIFICAR = 400
@@ -957,49 +963,50 @@ def _id_txt(v):
 
 
 # =====================================================================
-# 3. AGRUPACIÓN DE NOTICIAS IGUALES / SIMILARES (embeddings multilingües)
+# 3. AGRUPACIÓN DE NOTICIAS IGUALES / SIMILARES (TF-IDF: instantáneo, sin descargas)
 # =====================================================================
-_EMB = {"modelo": None, "nombre": None}
+_STOP_ES = set("""a al algo ante antes como con contra cual cuando de del desde donde durante e el ella ellas ellos
+en entre era es esa ese eso esta este esto fue fueron ha han hasta hay la las le les lo los mas me muy no nos o para
+pero por que se ser si sin sobre su sus tambien tras un una uno unos y ya asi son esta estan sera segun dijo afirmo
+senalo indico aseguro explico agrego cual cuales este estos estas esos esas otro otra otros otras cada todo todos
+toda todas porque mientras hace hoy ayer manana anos ano dias dia""".split())
 
 
-def _modelo_embeddings(nombre, dispositivo):
-    if _EMB["nombre"] != nombre:
-        from sentence_transformers import SentenceTransformer
-        _EMB["modelo"] = SentenceTransformer(nombre, device=dispositivo,
-                                             token=os.environ.get("HF_TOKEN") or None)
-        _EMB["modelo"].max_seq_length = 512
-        if dispositivo == "cuda":
-            _EMB["modelo"].half()
-        _EMB["nombre"] = nombre
-    return _EMB["modelo"]
-
-
-def agrupar_notas(items, umbral, nombre_modelo, dispositivo, avisar=None):
-    """Agrupa por título idéntico y por similitud coseno ≥ umbral (líder-centroide, sin encadenar)."""
+def agrupar_notas(items, umbral, quitar=(), avisar=None):
+    """Agrupa por título idéntico y por similitud TF-IDF (palabras y bigramas, sin la marca/alias/voceros,
+    que inflarían el parecido). Asignación al grupo cuya similitud MEDIA con sus notas ≥ umbral (sin encadenar)."""
     if not items:
         return []
-    textos = [it["titulo"] + ". " + (it["texto"] or it["resumen"])[:900] for it in items]
-    m = _modelo_embeddings(nombre_modelo, dispositivo)
-    emb = m.encode(textos, batch_size=32, normalize_embeddings=True, show_progress_bar=False,
-                   convert_to_numpy=True).astype("float32")
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    quitar = sorted({_sin_tildes(q).lower() for q in quitar if q}, key=len, reverse=True)
+
+    def prep(t):
+        t = _sin_tildes(t).lower()
+        for q in quitar:
+            t = t.replace(q, " ")
+        return t
+    textos = [it["titulo"] + ". " + it["titulo"] + ". " + (it["texto"] or it["resumen"])[:1200] for it in items]
+    try:
+        X = TfidfVectorizer(preprocessor=prep, stop_words=list(_STOP_ES), ngram_range=(1, 2),
+                            sublinear_tf=True, token_pattern=r"(?u)\b\w\w+\b").fit_transform(textos)
+        S = (X @ X.T).toarray()
+    except ValueError:  # textos vacíos
+        S = np.eye(len(items))
     orden = sorted(range(len(items)), key=lambda i: -len(items[i]["texto"] or items[i]["resumen"]))
-    grupos, centroides, por_titulo = [], [], {}
+    grupos, por_titulo = [], {}
     for k, i in enumerate(orden):
         tkey = norm_key(items[i]["titulo"])
         g = por_titulo.get(tkey) if len(tkey) > 25 else None
-        if g is None and centroides:
-            sims = np.stack(centroides) @ emb[i]
-            j = int(np.argmax(sims))
-            if sims[j] >= umbral:
+        if g is None and grupos:
+            medias = [float(S[i, gr].mean()) for gr in grupos]
+            j = int(np.argmax(medias))
+            if medias[j] >= umbral:
                 g = j
         if g is None:
             grupos.append([i])
-            centroides.append(emb[i].copy())
             g = len(grupos) - 1
         else:
             grupos[g].append(i)
-            c = np.mean(emb[grupos[g]], axis=0)
-            centroides[g] = c / (np.linalg.norm(c) + 1e-9)
         if len(tkey) > 25:
             por_titulo.setdefault(tkey, g)
         if avisar and k % 50 == 0:
@@ -1212,8 +1219,8 @@ def procesar(file_bytes, nombre_archivo, cfg, ui):
     etapa("Reglas locales")
 
     # --- 6. agrupación ---
-    ui.paso("agrupar", 28, f"Agrupando {len(pendientes)} notas iguales o similares (embeddings)…")
-    grupos = agrupar_notas(pendientes, cfg["umbral"], MODELO_EMBEDDINGS, DISPOSITIVO_EMB,
+    ui.paso("agrupar", 28, f"Agrupando {len(pendientes)} notas iguales o similares…")
+    grupos = agrupar_notas(pendientes, cfg["umbral"], quitar=[marca, *aliases, *voceros],
                            avisar=lambda f: ui.progreso(28 + int(6 * f)))
     etapa(f"Agrupación ({len(grupos)} grupos)")
 
@@ -1527,7 +1534,7 @@ def lanzar_interfaz():
     ruta = W.Text(description="o ruta", placeholder="/content/Dossier.xlsx  (o /content/drive/MyDrive/…)", style=est,
                   layout=L(width="98%"))
     consol = W.FileUpload(accept=".xlsx", multiple=False, description="Consolidado (opc.)")
-    umbral = W.FloatSlider(value=0.88, min=0.80, max=0.97, step=0.01, description="Similitud grupos",
+    umbral = W.FloatSlider(value=0.40, min=0.20, max=0.95, step=0.01, description="Similitud grupos",
                            style=est, layout=L(width="60%"), readout_format=".2f")
     max_filas = W.BoundedIntText(value=1000, min=10, max=20000, description="Máx. filas", style=est, layout=L(width="260px"))
     boletin = W.Checkbox(value=False, description="Formato boletín (FECHA INFORME / HORA B)", indent=False)

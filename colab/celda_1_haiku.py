@@ -596,6 +596,10 @@ PRECIO_IN, PRECIO_OUT = 0.10, 0.50          # US$ por millón de tokens (prompts
 UMBRAL_TEMAS_SIMILARES = 0.40               # TF-IDF de caracteres: el mismo hecho redactado distinto ~0,4-0,7
 LOTE_OPCIONES = [(4, "4 (Conservador)"), (8, "8 (Óptimo)"), (12, "12 (Rápido)"), (16, "16 (Turbo)")]
 LOTE_DEFECTO = 8
+NOTAS_OPCIONES = [(10, "10 notas"), (15, "15 notas"), (20, "20 notas"), (25, "25 notas (como Grill)")]
+NOTAS_DEFECTO = 25
+PROMPT_DETALLADO = True       # rúbricas de API_2_Grill + rol + salida JSON garantizada
+REVISOR_CONSISTENCIA = True   # revisor con título y contexto de las notas candidatas
 
 CATALOGO_MODELOS = {
     "haiku|rapido": {"etiqueta": "Claude Haiku 5.5 · Rápido (sin razonamiento, el más económico)"},
@@ -642,16 +646,29 @@ def motor_preparar(modelo_id):
     return MODELO_API + (" (preciso)" if _MODO["preciso"] else " (rápido)")
 
 
-def _una_llamada(prompt, max_new_tokens):
+_SIN_ESQUEMA = {"activo": False}
+
+
+def _una_llamada(prompt, max_new_tokens, esquema=None):
     kw = dict(model=MODELO_API, system=SYSTEM_MSG, messages=[{"role": "user", "content": prompt}])
     if _MODO["preciso"]:
-        kw.update(max_tokens=max_new_tokens * 2 + 6000, thinking={"type": "adaptive"},
-                  output_config={"effort": "medium"})
+        kw.update(max_tokens=max_new_tokens * 2 + 6000, thinking={"type": "adaptive"})
+        oc = {"effort": "medium"}
     else:
-        kw.update(max_tokens=max_new_tokens * 2 + 200, thinking={"type": "disabled"},
-                  output_config={"effort": "low"})
+        kw.update(max_tokens=max_new_tokens * 2 + 200, thinking={"type": "disabled"})
+        oc = {"effort": "low"}
+    if esquema and not _SIN_ESQUEMA["activo"]:
+        oc["format"] = {"type": "json_schema", "schema": esquema}   # JSON válido garantizado
+    kw["output_config"] = oc
     try:
         r = _CLIENTE.messages.create(**kw)
+    except anthropic.BadRequestError:
+        if "format" in oc:          # si la cuenta no admite salida estructurada, sigue con JSON por instrucción
+            _SIN_ESQUEMA["activo"] = True
+            return _una_llamada(prompt, max_new_tokens, None)
+        with _USO_LOCK:
+            USO["errores"] += 1
+        return ""
     except anthropic.AuthenticationError:
         raise RuntimeError("La API key de ANTHROPIC_API_KEY no es válida. Revísala en los Secretos de Colab.")
     except anthropic.PermissionDeniedError as e:
@@ -673,12 +690,12 @@ def _una_llamada(prompt, max_new_tokens):
     return "".join(b.text for b in r.content if getattr(b, "type", "") == "text").strip()
 
 
-def generar_lote_llm(prompts_usuario: list, max_new_tokens: int = 240) -> list:
+def generar_lote_llm(prompts_usuario: list, max_new_tokens: int = 240, esquema=None) -> list:
     """Envía los prompts en paralelo (uno por hilo) y devuelve el texto en el mismo orden."""
     if not prompts_usuario:
         return []
     with ThreadPoolExecutor(max_workers=min(16, len(prompts_usuario))) as ex:
-        return list(ex.map(lambda p: _una_llamada(p, max_new_tokens), prompts_usuario))
+        return list(ex.map(lambda p: _una_llamada(p, max_new_tokens, esquema), prompts_usuario))
 
 
 def similitud(textos_a, textos_b, consulta=False):
@@ -1138,7 +1155,7 @@ def _procesar_noticias(config: dict):
     formato_boletin = bool(config.get("formato_boletin", False))
     max_temas = max(3, min(60, int(config.get("max_temas") or 25)))
     batch_paquetes = max(1, min(16, int(config.get("batch_size") or LOTE_DEFECTO)))
-    notas_por_paquete = max(1, min(8, int(config.get("notas_por_paquete") or 5)))
+    notas_por_paquete = max(1, min(30, int(config.get("notas_por_paquete") or NOTAS_DEFECTO)))
 
     reg_url = str(config.get("regiones_url") or _ESTADO["regiones_url_default"] or DEFAULT_REGIONES_CSV_URL).strip()
     int_url = str(config.get("internet_url") or _ESTADO["internet_url_default"] or DEFAULT_INTERNET_CSV_URL).strip()
@@ -1217,7 +1234,9 @@ def _procesar_noticias(config: dict):
         tit_s, ctx_llm = extraer_contexto_compacto_llm(row.get("Título") or "", res, row.get("Contexto analizado") or "", patrones)
         items_unicos.append({"row_idx": r_idx, "titulo": tit_s, "resumen": limpiar_texto_entrada(res)[:850], "contexto": ctx_llm})
 
-    grupos = agrupar_noticias_similares(items_unicos, terminos_cliente=terminos)
+    actualizar_progreso_ui(36, "Agrupando noticias iguales o similares…", fase=2, sub_pct=90,
+                           sub_msg="Criterio del repositorio + títulos y contextos casi iguales")
+    grupos, fuentes_grupo = agrupar_como_repo(rows, items_unicos, cliente, aliases, voceros, terminos)
     total_grupos = len(grupos)
     duplicadas_dossier = len(rows) - len(items_unicos)
     actualizar_progreso_ui(
@@ -1229,6 +1248,12 @@ def _procesar_noticias(config: dict):
     tonos_grupo = ["Neutro"] * total_grupos
     temas_grupo = [""] * total_grupos
     pesos_grupo = [len(g["miembros"]) for g in grupos]
+
+    def _tono_de(obj):
+        rol = normalizar_basico(obj.get("rol") or "")
+        if PROMPT_DETALLADO and rol in ROLES:
+            return ROLES[rol]          # el tono sale del rol (rúbrica de API_2_Grill)
+        return normalizar_tono_salida(obj.get("tono"))
 
     def _contexto_grupo(g):
         """Representante + titulares de las demás notas del grupo (ayuda a fijar el hecho)."""
@@ -1242,22 +1267,31 @@ def _procesar_noticias(config: dict):
             ctx += "\nOtros titulares del mismo hecho: " + " | ".join(o[:110] for o in otros[:3])
         return ctx
 
-    grupos_ord = sorted(((g_idx, _contexto_grupo(g)) for g_idx, g in enumerate(grupos)), key=lambda x: len(x[1]))
+    def _prompt(items_p):
+        if PROMPT_DETALLADO:
+            return construir_prompt_detallado(items_p, cliente, aliases, voceros, criterio_key, temas_fijos, permitir_sueltos)
+        return construir_prompt_paquete(items_p, cliente, criterio_key, temas_fijos, permitir_sueltos)
+
+    # Orden por parecido: las notas del mismo hecho quedan en la misma página/prompt
+    ctx_grupos = [_contexto_grupo(g) for g in grupos]
+    orden = ordenar_por_parecido([items_unicos[g["rep_idx"]]["titulo"] + " " + ctx_grupos[k] for k, g in enumerate(grupos)], terminos)
+    grupos_ord = [(g_idx, ctx_grupos[g_idx]) for g_idx in orden]
     paquetes = []
     for p_ini in range(0, len(grupos_ord), notas_por_paquete):
         chunk = grupos_ord[p_ini:p_ini + notas_por_paquete]
         items_p = [{"id": k + 1, "g_idx": g_idx, "ctx": ctx} for k, (g_idx, ctx) in enumerate(chunk)]
-        paquetes.append((items_p, construir_prompt_paquete(items_p, cliente, criterio_key, temas_fijos, permitir_sueltos)))
+        paquetes.append((items_p, _prompt(items_p)))
 
     total_tandas = max(1, (len(paquetes) + batch_paquetes - 1) // batch_paquetes)
-    max_tok_paquete = 55 * notas_por_paquete + 45
+    max_tok_paquete = (75 if PROMPT_DETALLADO else 55) * notas_por_paquete + 60
+    esquema = ESQUEMA_CLASIFICACION if PROMPT_DETALLADO else None
     t_infer = time.time()
     grupos_listos = 0
     faltantes = []
 
     for tanda_i, b_ini in enumerate(range(0, len(paquetes), batch_paquetes), start=1):
         tanda = paquetes[b_ini:b_ini + batch_paquetes]
-        resps = generar_lote_llm([x[1] for x in tanda], max_new_tokens=max_tok_paquete)
+        resps = generar_lote_llm([x[1] for x in tanda], max_new_tokens=max_tok_paquete, esquema=esquema)
         for (items_p, _), resp in zip(tanda, resps):
             parsed = extraer_json_seguro(resp)
             lista_res = parsed.get("resultados") if isinstance(parsed, dict) else None
@@ -1276,7 +1310,7 @@ def _procesar_noticias(config: dict):
             for it in items_p:
                 obj = mapa_id.get(it["id"])
                 if obj and obj.get("tema"):
-                    tonos_grupo[it["g_idx"]] = normalizar_tono_salida(obj.get("tono"))
+                    tonos_grupo[it["g_idx"]] = _tono_de(obj)
                     temas_grupo[it["g_idx"]] = resolver_tema_salida(obj.get("tema"), it["ctx"], temas_fijos, permitir_sueltos, vocab_dossier)
                 else:
                     faltantes.append(it)
@@ -1295,39 +1329,58 @@ def _procesar_noticias(config: dict):
     if faltantes:
         actualizar_progreso_ui(84, f"Reintentando {len(faltantes)} notas una por una…", fase=3, sub_pct=100,
                                sub_msg="Respuestas incompletas del primer intento")
-        prompts_f = [construir_prompt_paquete([{"id": 1, "ctx": it["ctx"]}], cliente, criterio_key, temas_fijos, permitir_sueltos)
-                     for it in faltantes]
+        prompts_f = [_prompt([{"id": 1, "ctx": it["ctx"]}]) for it in faltantes]
         paso_f = max(1, batch_paquetes * 2)
         for f_ini in range(0, len(prompts_f), paso_f):
-            resps_f = generar_lote_llm(prompts_f[f_ini:f_ini + paso_f], max_new_tokens=96)
+            resps_f = generar_lote_llm(prompts_f[f_ini:f_ini + paso_f], max_new_tokens=140, esquema=esquema)
             for it, rf in zip(faltantes[f_ini:f_ini + paso_f], resps_f):
                 pf = extraer_json_seguro(rf)
                 lr = pf.get("resultados") if isinstance(pf, dict) else None
                 obj = lr[0] if (isinstance(lr, list) and lr and isinstance(lr[0], dict)) else (pf if isinstance(pf, dict) else {})
-                tonos_grupo[it["g_idx"]] = normalizar_tono_salida(obj.get("tono"))
+                tonos_grupo[it["g_idx"]] = _tono_de(obj)
                 temas_grupo[it["g_idx"]] = resolver_tema_salida(obj.get("tema"), it["ctx"], temas_fijos, permitir_sueltos, vocab_dossier)
 
-    # FASE 4: Consolidación de hechos equivalentes + ortografía
+    # FASE 4: Consistencia entre notas del mismo hecho + ortografía
+    revisados = corregidos = 0
+    if total_grupos > 1 and REVISOR_CONSISTENCIA and (not temas_fijos or permitir_sueltos):
+        actualizar_progreso_ui(85, "Revisor de consistencia: notas parecidas con subtema o tono distinto…", fase=4, sub_pct=20,
+                               sub_msg="Ve título y contexto y deja un solo subtema y tono por hecho")
+        revisados, corregidos = revisar_consistencia(grupos, items_unicos, rows, tonos_grupo, temas_grupo, cliente, aliases,
+                                                     voceros, criterio_key, terminos, batch_paquetes, vocab_dossier)
     if not temas_fijos and total_grupos > 0:
-        actualizar_progreso_ui(86, "Unificando subtemas del mismo hecho…", fase=4, sub_pct=40, sub_msg="Candidatos por similitud; el modelo confirma")
-        temas_grupo = consolidar_temas(temas_grupo, pesos_grupo, max_temas=max_temas, permitir_sueltos=permitir_sueltos,
-                                       batch_size=max(2, batch_paquetes), vocab_dossier=vocab_dossier)
-        actualizar_progreso_ui(91, "Revisando tildes y nombres propios (español de Colombia)…", fase=4, sub_pct=80,
+        if not REVISOR_CONSISTENCIA or not permitir_sueltos:
+            actualizar_progreso_ui(87, "Unificando subtemas del mismo hecho…", fase=4, sub_pct=40, sub_msg="Candidatos por similitud; el modelo confirma")
+            temas_grupo = consolidar_temas(temas_grupo, pesos_grupo, max_temas=max_temas, permitir_sueltos=permitir_sueltos,
+                                           batch_size=max(2, batch_paquetes), vocab_dossier=vocab_dossier)
+        actualizar_progreso_ui(90, "Revisando tildes y nombres propios (español de Colombia)…", fase=4, sub_pct=60,
                                sub_msg="Ortografía de los subtemas finales")
         temas_grupo = pulir_ortografia_es_co_llm(temas_grupo, vocab_dossier=vocab_dossier)
-
-    mapa_macro = {}
-    if incluir_tema and total_grupos > 0:
-        actualizar_progreso_ui(93, "Generando categorías Tema_IA generales…", fase=4, sub_pct=92, sub_msg="Agrupando subtemas")
-        mapa_macro = generar_temas_macro(sorted(set(temas_grupo)), temas_fijos, permitir_sueltos, vocab_dossier)
 
     for g_idx, g in enumerate(grupos):
         for m_idx in g["miembros"]:
             r_idx = items_unicos[m_idx]["row_idx"]
             rows[r_idx]["Tono_IA"] = tonos_grupo[g_idx]
             rows[r_idx]["Subtema_IA"] = temas_grupo[g_idx]
-            if incluir_tema:
-                rows[r_idx]["Tema_IA"] = mapa_macro.get(temas_grupo[g_idx], temas_grupo[g_idx])
+
+    actualizar_progreso_ui(92, "Pases finales del repositorio: misma nota, variantes y forma…", fase=4, sub_pct=80,
+                           sub_msg="Sin IA: unifica rótulos de la misma noticia")
+    pases = pases_finales_repo(rows, cliente, aliases) if not temas_fijos or permitir_sueltos else {}
+
+    mapa_macro = {}
+    if incluir_tema and total_grupos > 0:
+        actualizar_progreso_ui(93, "Generando categorías Tema_IA generales…", fase=4, sub_pct=92, sub_msg="Agrupando subtemas")
+        finales = sorted({r["Subtema_IA"] for r in rows if not r.get("is_duplicate") and r.get("Subtema_IA") not in (None, "", "-")})
+        mapa_macro = generar_temas_macro(finales, temas_fijos, permitir_sueltos, vocab_dossier)
+        for r in rows:
+            if not r.get("is_duplicate"):
+                r["Tema_IA"] = mapa_macro.get(r.get("Subtema_IA"), r.get("Subtema_IA"))
+
+    partes_cons = [f"{total_grupos} grupos ({', '.join(f'{k}: {v}' for k, v in fuentes_grupo.items() if v) or 'sin uniones'})"]
+    if REVISOR_CONSISTENCIA:
+        partes_cons.append(f"revisor: {revisados} candidatos, {corregidos} grupos corregidos")
+    if pases:
+        partes_cons.append("pases finales: " + ", ".join(f"{k} {v}" for k, v in pases.items()))
+    consistencia_txt = " · ".join(partes_cons)
 
     if incluir_prominencia:
         actualizar_progreso_ui(95, "Calculando Prominencia de marca…", fase=4, sub_pct=100, sub_msg="Exclusiva / Compartida / Referencial")
@@ -1397,7 +1450,7 @@ def _procesar_noticias(config: dict):
         "omitidas_analizadas": omitidas_analizadas, "grupos_unicos": total_grupos,
         "temas_unicos": len(conteo_subtemas), "regiones_mapeadas": medios_con_region,
         "incluir_tema": incluir_tema_export, "duracion": dur_txt, "modelo_usado": modelo_usado,
-        "costo": motor_resumen_costo(), "avisos": list(_ESTADO["avisos"]),
+        "costo": motor_resumen_costo(), "avisos": list(_ESTADO["avisos"]), "consistencia": consistencia_txt,
         "tonos": {k: conteo_tonos.get(k, 0) for k in ("Positivo", "Neutro", "Negativo")},
         "top_temas": [{"tema": k, "cantidad": v} for k, v in conteo_subtemas.most_common(30)],
         "muestra": muestra,
@@ -1410,6 +1463,371 @@ if EN_COLAB:
     colab_output.register_callback(f"cb_descargar_colab_{PREFIJO_CB}", cb_descargar_colab)
     colab_output.register_callback(f"cb_estado_motor_{PREFIJO_CB}", cb_estado_motor)
     colab_output.register_callback(f"cb_precargar_{PREFIJO_CB}", cb_precargar)
+
+# ==============================================================================
+# AGRUPACIÓN Y CONSISTENCIA AL ESTILO API_2_GRILL
+# 1) grupos = «noticias por evidencia» del repositorio + casi iguales (rapidfuzz)
+# 2) los grupos se ordenan por parecido: las notas del mismo hecho caen en la misma página
+# 3) revisor: ve título y contexto de los candidatos y deja un solo subtema y tono por hecho
+# 4) pases finales del repositorio: misma nota, variantes del rótulo y forma (mayúsculas/tildes)
+# ==============================================================================
+import inspect
+
+try:
+    import analyzer_tono_tema as _ATT
+except Exception:  # noqa: BLE001
+    _ATT = None
+
+UMBRAL_TITULO = 0.92      # mismos umbrales de API_2_Grill (motor_haiku.py)
+UMBRAL_CONTEXTO = 0.85
+UMBRAL_SUBTEMA = 0.90
+MIN_CTX = 120
+UMBRAL_REVISION_TEXTO = 0.35   # TF-IDF título+contexto (sin la marca): candidato a revisar
+MAX_FILAS_CANDIDATO = 12
+GRUPOS_POR_REVISION = 8
+
+ROLES = {"gestion": "Positivo", "logro": "Positivo", "critica": "Negativo", "afectacion": "Negativo",
+         "equilibrada": "Neutro", "referencial": "Neutro"}
+
+RUBRICA_TONO = """El TONO mide cómo la noticia EVALÚA o deja al CLIENTE (la marca, sus alias o sus voceros). No es el ánimo general de la noticia ni la gravedad del asunto. Se decide en dos pasos.
+Paso 1, el "rol": qué papel tiene el cliente en la nota.
+- gestion: el cliente o su vocero HACE algo que la nota presenta a su favor: gestión, obra, programa, inversión, alianza, estudio, informe, pronunciamiento, o actúa frente a un problema.
+- logro: la nota le atribuye un resultado o impacto favorable: reconocimiento, premio, cifra buena, respaldo o elogio de terceros.
+- critica: hay crítica, denuncia, queja, sanción, investigación o cuestionamiento DIRIGIDO al cliente, a su administración, a sus funcionarios o a su vocero.
+- afectacion: la nota le atribuye un hecho adverso que daña su imagen u operación: falla, crisis, escándalo, incumplimiento, pérdida.
+- equilibrada: hay un señalamiento contra el cliente Y la nota trae su respuesta, descargo o versión.
+- referencial: el cliente solo aparece mencionado: dato, antecedente, fuente citada entre varias, lugar, lista o contexto.
+Paso 2, el "tono" sale del rol: gestion y logro = Positivo; critica y afectacion = Negativo; equilibrada y referencial = Neutro.
+Comprobaciones:
+- Un asunto grave (muertes, violencia, crisis, quejas contra otros) no es Negativo si el cliente no es el señalado ni el responsable. Si el cliente rechaza, alerta o se pronuncia sobre ese hecho, es Neutro o gestión, no Negativo.
+- Lo que hace o dice un VOCERO en su cargo cuenta como del cliente. Si el cliente o su vocero denuncia o critica a OTRO, es su labor (gestion), no una crítica contra él.
+- Una entidad con nombre parecido (otro país, otra ciudad, otra institución) no es el cliente: referencial.
+- Ante duda entre Positivo o Negativo y Neutro, elige referencial (Neutro)."""
+
+RUBRICA_SUBTEMA = """SUBTEMA: frase NOMINAL de 3 a 7 palabras, en español de Colombia con todas sus tildes, que nombra el HECHO de la nota.
+1. Identifica el hecho principal (qué pasó), no el papel del cliente ni un párrafo lateral. Si el cliente solo opina sobre un asunto, el subtema es ese asunto.
+2. Redáctalo como: sustantivo del hecho (Entrega, Denuncia, Convenio, Informe, Captura, Jornada…) + su objeto + el dato que lo distingue (actor, lugar, programa o población).
+3. Prueba de precisión: si el rótulo le sirve igual a OTRA noticia distinta del lote, le falta el dato distintivo; si solo le sirve a UN medio (cita, cifra menor, anécdota), le sobra detalle. Dos notas del mismo hecho deben poder llevarlo palabra por palabra.
+- NUNCA empieza con verbo (ni infinitivo, conjugado, gerundio o participio), con número ni con guion; sin comas ni punto final; no copia el titular; no es genérico ("Gestión de la alcaldía").
+- Si la nota trata de un programa, plan u operación con NOMBRE PROPIO, el subtema es ese nombre ("Jóvenes a la E", "Metro de Bogotá").
+Ejemplos: MAL "Denunció amenazas contra líderes en el Cauca" -> BIEN "Amenazas a líderes sociales del Cauca"; MAL "Jornada de salud" -> BIEN "Jornada de vacunación infantil en Soacha"."""
+
+ESQUEMA_CLASIFICACION = {
+    "type": "object",
+    "properties": {"resultados": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"id": {"type": "integer"},
+                       "rol": {"type": "string", "enum": list(ROLES)},
+                       "tono": {"type": "string", "enum": ["Positivo", "Neutro", "Negativo"]},
+                       "tema": {"type": "string"}},
+        "required": ["id", "rol", "tono", "tema"], "additionalProperties": False}}},
+    "required": ["resultados"], "additionalProperties": False,
+}
+
+ESQUEMA_REVISION = {
+    "type": "object",
+    "properties": {
+        "grupos": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"grupo": {"type": "integer"}, "mismo_hecho": {"type": "boolean"}, "razon": {"type": "string"}},
+            "required": ["grupo", "mismo_hecho", "razon"], "additionalProperties": False}},
+        "correcciones": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"id": {"type": "integer"}, "subtema": {"type": "string"},
+                           "tono": {"type": "string", "enum": ["Positivo", "Neutro", "Negativo"]}},
+            "required": ["id", "subtema", "tono"], "additionalProperties": False}},
+    },
+    "required": ["grupos", "correcciones"], "additionalProperties": False,
+}
+
+
+def _simple(t):
+    return normalizar_clave_dedup(t)
+
+
+class _Uniones:
+    def __init__(self, n, tope=None):
+        self.p = list(range(n))
+        self.tam = [1] * n
+        self.tope = tope
+
+    def raiz(self, x):
+        while self.p[x] != x:
+            self.p[x] = self.p[self.p[x]]
+            x = self.p[x]
+        return x
+
+    def unir(self, a, b):
+        ra, rb = self.raiz(a), self.raiz(b)
+        if ra == rb or (self.tope and self.tam[ra] + self.tam[rb] > self.tope):
+            return False
+        if ra > rb:
+            ra, rb = rb, ra
+        self.p[rb] = ra
+        self.tam[ra] += self.tam[rb]
+        return True
+
+    def componentes(self):
+        comp = {}
+        for i in range(len(self.p)):
+            comp.setdefault(self.raiz(i), []).append(i)
+        return list(comp.values())
+
+
+def pares_similares(textos, umbral, minimo=1, scorer="ratio"):
+    """Pares (a, b), a < b, con similitud rapidfuzz >= umbral (0-1). Igual que en API_2_Grill."""
+    from rapidfuzz import fuzz, process
+    idx = [i for i, t in enumerate(textos) if t and len(t) >= minimo]
+    pares = set()
+    if len(idx) < 2:
+        return pares
+    vals = [textos[i] for i in idx]
+    fn = getattr(fuzz, scorer)
+    for ini in range(0, len(vals), 256):
+        m = process.cdist(vals[ini:ini + 256], vals, scorer=fn, score_cutoff=umbral * 100, workers=-1)
+        for x, y in zip(*np.nonzero(m)):
+            a, b = idx[ini + int(x)], idx[int(y)]
+            if a < b:
+                pares.add((a, b))
+    return pares
+
+
+def _contexto_fila(rows, it):
+    ctx = str(rows[it["row_idx"]].get("Contexto analizado") or "").strip()
+    return it["contexto"] if ctx in ("", "-") else ctx
+
+
+def agrupar_como_repo(rows, items_unicos, cliente, aliases, voceros, terminos):
+    """Grupos de notas que son la misma noticia: criterio del repositorio + casi iguales + TF-IDF."""
+    n = len(items_unicos)
+    if n == 0:
+        return [], {}
+    u = _Uniones(n)
+    pos = {it["row_idx"]: k for k, it in enumerate(items_unicos)}
+    fuentes = Counter()
+
+    if _ATT is not None and hasattr(_ATT, "construir_grupos") and hasattr(_ATT, "noticias_por_evidencia"):
+        try:
+            km = pipeline.KEY_MAP
+            kw = {"estricta": True}
+            if "excluir_similitud" in inspect.signature(_ATT.construir_grupos).parameters and hasattr(_ATT, "tokens_marca"):
+                vz = _ATT.expandir_voceros(list(voceros)) if hasattr(_ATT, "expandir_voceros") else list(voceros)
+                kw["excluir_similitud"] = _ATT.tokens_marca(cliente, aliases, vz)
+            _g, mapa = _ATT.construir_grupos(rows, km, **kw)
+            for comp in _ATT.noticias_por_evidencia(rows, mapa, {}, km, cliente, aliases, voceros):
+                ks = [pos[i] for i in comp if i in pos]
+                for k in ks[1:]:
+                    fuentes["repositorio"] += u.unir(ks[0], k)
+        except Exception as e:  # noqa: BLE001
+            _ESTADO["avisos"].append(f"La agrupación del repositorio falló ({type(e).__name__}); se usaron las otras señales.")
+
+    tit = [_simple(it["titulo"]) for it in items_unicos]
+    ctx = [_simple(_contexto_fila(rows, it))[:600] for it in items_unicos]
+    for a, b in pares_similares(tit, UMBRAL_TITULO):
+        fuentes["título casi igual"] += u.unir(a, b)
+    for a, b in pares_similares(ctx, UMBRAL_CONTEXTO, minimo=MIN_CTX):
+        fuentes["contexto casi igual"] += u.unir(a, b)
+    for g in agrupar_noticias_similares(items_unicos, terminos_cliente=terminos):
+        for m in g["miembros"][1:]:
+            fuentes["TF-IDF"] += u.unir(g["miembros"][0], m)
+
+    grupos = []
+    for miembros in u.componentes():
+        miembros.sort()
+        rep = max(miembros, key=lambda k: (len(items_unicos[k]["contexto"]), -k))
+        grupos.append({"rep_idx": rep, "miembros": [rep] + [m for m in miembros if m != rep]})
+    return grupos, dict(fuentes)
+
+
+def _sin_marca(texto, excluir):
+    return " ".join(w for w in _simple(texto).split() if w not in excluir and w not in STOPWORDS_ES and len(w) > 2)
+
+
+def _palabras_marca(terminos):
+    ex = set()
+    for t in terminos:
+        ex.update(w for w in _simple(t).split() if len(w) > 2)
+    return ex
+
+
+def ordenar_por_parecido(textos, terminos=()):
+    """Orden en que las notas parecidas quedan juntas (hojas de un dendrograma Ward sobre TF-IDF)."""
+    n = len(textos)
+    if n < 3:
+        return list(range(n))
+    try:
+        from scipy.cluster.hierarchy import linkage, leaves_list
+        from sklearn.preprocessing import normalize
+        ex = _palabras_marca(terminos)
+        docs = [_sin_marca(t, ex) or "vacio" for t in textos]
+        X = TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True).fit_transform(docs)
+        if X.shape[1] > 256 and n > 256:
+            from sklearn.decomposition import TruncatedSVD
+            X = TruncatedSVD(n_components=128, random_state=0).fit_transform(X)
+        else:
+            X = X.toarray()
+        X = normalize(X)
+        return [int(i) for i in leaves_list(linkage(X, method="ward"))]
+    except Exception:  # noqa: BLE001
+        return sorted(range(n), key=lambda i: _simple(textos[i]))
+
+
+def construir_prompt_detallado(paquete_items, cliente, aliases, voceros, criterio_key, temas_fijos, permitir_sueltos):
+    """Prompt con las rúbricas de API_2_Grill: rol → tono, y subtema preciso y compartido por hecho."""
+    es_sector = "sector" in (criterio_key or "").lower() or "gremio" in (criterio_key or "").lower()
+    cli = f"CLIENTE: {cliente}"
+    if aliases:
+        cli += f"\nALIAS (cuentan como el cliente): {', '.join(aliases)}"
+    if voceros:
+        cli += f"\nVOCEROS (lo que hacen o dicen en su cargo cuenta como del cliente): {', '.join(voceros)}"
+    if es_sector:
+        regla_tono = (f"TONO (favorabilidad para el sector/gremio '{cliente}'): Positivo si la nota favorece al sector "
+                      "(crecimiento, innovación, cifras buenas); Negativo si atribuye crítica, sanción o crisis al sector; "
+                      "Neutro si es informativa o ajena. En 'rol' usa gestion/logro para Positivo, critica/afectacion para "
+                      "Negativo y referencial para Neutro.")
+    else:
+        regla_tono = RUBRICA_TONO
+    if temas_fijos:
+        regla_tema = ("SUBTEMA: elige el EXACTO de esta lista: [" + "; ".join(f'"{t}"' for t in temas_fijos) + "]. "
+                      + ("Solo si ninguno corresponde, redacta uno nuevo con estas reglas:\n" + RUBRICA_SUBTEMA
+                         if permitir_sueltos else "Usa obligatoriamente uno de la lista."))
+    else:
+        regla_tema = RUBRICA_SUBTEMA
+    bloques = "\n\n".join(f"[ID {it['id']}]\n{it['ctx']}" for it in paquete_items)
+    return (
+        f"{cli}\n\n{regla_tono}\n\n{regla_tema}\n\n"
+        "CONSISTENCIA: las noticias vienen ORDENADAS POR PARECIDO. Antes de clasificar, identifica cuáles cuentan "
+        "el MISMO hecho (mismo evento, actores, lugar y momento) y dales EXACTAMENTE el mismo subtema, palabra por "
+        "palabra, y el mismo tono. Mismo tema general o misma entidad NO es el mismo hecho.\n\n"
+        f"NOTICIAS:\n{bloques}\n\n"
+        'Responde SOLO JSON: {"resultados": [{"id": 1, "rol": "gestion|logro|critica|afectacion|equilibrada|referencial", '
+        '"tono": "Positivo|Neutro|Negativo", "tema": "subtema"}]} con un objeto por cada ID.'
+    )
+
+
+PROMPT_REVISOR = (
+    "Eres revisor de consistencia y precisión de los SUBTEMAS de una clasificación de noticias en español de Colombia.\n"
+    "TAREA 1, mismo hecho. Para cada grupo decide si sus filas cuentan el MISMO hecho. Lo son solo si coinciden el "
+    "mismo evento, los mismos actores, el mismo lugar y el mismo momento (fecha, edición o cifra). Mismo tema general, "
+    "misma entidad o mismo medio NO es el mismo hecho. Nunca fusiones solo porque los subtemas comparten palabras.\n"
+    "TAREA 2, subtema preciso. Si es el mismo hecho: todas las filas llevan UN solo subtema (reutiliza el mejor que ya "
+    "exista antes de escribir otro) y un solo tono. Si no lo es: déjalas separadas; corrige solo si un subtema es "
+    "genérico y le falta el dato que lo distingue (actor, lugar, programa).\n"
+    + RUBRICA_SUBTEMA + "\n"
+    "TAREA 3, tono del grupo. Solo cuando las filas del mismo hecho traen tonos distintos, elige el que sostiene el "
+    "contexto con esta regla:\n" + RUBRICA_TONO + "\n"
+    "En 'correcciones' incluye SOLO las filas cuyo subtema o tono cambia (con su subtema y tono finales)."
+)
+
+
+def revisar_consistencia(grupos, items_unicos, rows, tonos, temas, cliente, aliases, voceros, criterio_key,
+                         terminos, batch, vocab_dossier):
+    """Candidatos (sin IA) de grupos que podrían ser el mismo hecho con subtema/tono distinto → revisor."""
+    n = len(grupos)
+    if n < 2:
+        return 0, 0
+    ex = _palabras_marca(terminos)
+    rep = [items_unicos[g["rep_idx"]] for g in grupos]
+    tit = [_simple(r["titulo"]) for r in rep]
+    ctx = [_simple(_contexto_fila(rows, r))[:600] for r in rep]
+    sub = [_simple(t) for t in temas]
+    u = _Uniones(n, tope=MAX_FILAS_CANDIDATO)
+    for a, b in pares_similares(sub, UMBRAL_SUBTEMA):
+        if sub[a] != sub[b]:
+            u.unir(a, b)
+    for a, b in pares_similares(sub, 0.85, scorer="token_set_ratio"):
+        if sub[a] != sub[b]:
+            u.unir(a, b)
+    for a, b in pares_similares(ctx, UMBRAL_CONTEXTO, minimo=MIN_CTX):
+        u.unir(a, b)
+    for a, b in pares_similares(tit, UMBRAL_TITULO):
+        u.unir(a, b)
+    try:
+        docs = [_sin_marca(r["titulo"] + " " + _contexto_fila(rows, r), ex) or "vacio" for r in rep]
+        X = TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True).fit_transform(docs)
+        S = (X @ X.T).tocoo()
+        for a, b, v in sorted(zip(S.row, S.col, S.data), key=lambda t: -t[2]):
+            if a < b and v >= UMBRAL_REVISION_TEXTO:
+                u.unir(int(a), int(b))
+    except ValueError:
+        pass
+
+    candidatos = [c for c in u.componentes()
+                  if len(c) >= 2 and len({(tonos[i], sub[i]) for i in c}) > 1]
+    if not candidatos:
+        return 0, 0
+
+    def fila(i):
+        r = rep[i]
+        return {"id": i, "tono": tonos[i], "subtema": temas[i], "titulo": r["titulo"][:160],
+                "contexto": _contexto_fila(rows, r)[:300]}
+
+    cli = f"CLIENTE: {cliente}" + (f" · ALIAS: {', '.join(aliases)}" if aliases else "") + \
+          (f" · VOCEROS: {', '.join(voceros)}" if voceros else "")
+    paginas = [candidatos[i:i + GRUPOS_POR_REVISION] for i in range(0, len(candidatos), GRUPOS_POR_REVISION)]
+    prompts = []
+    for pag in paginas:
+        datos = [{"grupo": k, "filas": [fila(i) for i in c]} for k, c in enumerate(pag)]
+        prompts.append(f"{cli}\n\n{PROMPT_REVISOR}\n\nGRUPOS:\n{json.dumps(datos, ensure_ascii=False)}\n\n"
+                       'Responde SOLO JSON: {"grupos": [{"grupo": 0, "mismo_hecho": true, "razon": "una línea"}], '
+                       '"correcciones": [{"id": 0, "subtema": "...", "tono": "Positivo|Neutro|Negativo"}]}')
+    cambios = 0
+    for ini in range(0, len(prompts), max(1, batch)):
+        resps = generar_lote_llm(prompts[ini:ini + batch], max_new_tokens=1200, esquema=ESQUEMA_REVISION)
+        for pag, resp in zip(paginas[ini:ini + batch], resps):
+            data = extraer_json_seguro(resp)
+            validos = {i for c in pag for i in c}
+            for cor in (data.get("correcciones") or []) if isinstance(data, dict) else []:
+                try:
+                    i = int(cor.get("id"))
+                except Exception:  # noqa: BLE001
+                    continue
+                if i not in validos:
+                    continue
+                nuevo_sub = limpiar_tema(str(cor.get("subtema") or temas[i]), vocab_dossier)
+                nuevo_tono = normalizar_tono_salida(cor.get("tono") or tonos[i])
+                if 3 <= len(nuevo_sub.split()) <= 9 and (nuevo_sub != temas[i] or nuevo_tono != tonos[i]):
+                    temas[i], tonos[i] = nuevo_sub, nuevo_tono
+                    cambios += 1
+    return len(candidatos), cambios
+
+
+def unificar_forma_subtemas(rows):
+    """Mismo rótulo con otras mayúsculas o tildes = el mismo subtema (gana la forma más repetida)."""
+    vivas = [r for r in rows if not r.get("is_duplicate") and str(r.get("Subtema_IA") or "").strip() not in ("", "-")]
+    formas = {}
+    for r in vivas:
+        s = str(r["Subtema_IA"]).strip()
+        formas.setdefault(_simple(s), Counter())[s] += 1
+    cambios = 0
+    for r in vivas:
+        s = str(r["Subtema_IA"]).strip()
+        c = formas[_simple(s)]
+        if len(c) > 1:
+            gan = max(c.items(), key=lambda kv: (kv[1], sum(ch in "áéíóúñ" for ch in kv[0].lower()), -len(kv[0])))[0]
+            if s != gan:
+                r["Subtema_IA"] = gan
+                cambios += 1
+    return cambios
+
+
+def pases_finales_repo(rows, cliente, aliases):
+    """Pases deterministas del repositorio sobre las filas ya etiquetadas."""
+    km = pipeline.KEY_MAP
+    hechos = {}
+    pases = []
+    if _ATT is not None:
+        if hasattr(_ATT, "unificar_misma_nota_final"):
+            pases.append(("misma nota", lambda: _ATT.unificar_misma_nota_final(rows, km)))
+        if hasattr(_ATT, "unificar_variantes_final_filas"):
+            pases.append(("variantes del rótulo", lambda: _ATT.unificar_variantes_final_filas(rows, km, cliente, aliases)))
+    pases.append(("mayúsculas y tildes", lambda: unificar_forma_subtemas(rows)))
+    for nombre, fn in pases:
+        try:
+            hechos[nombre] = int(fn() or 0)
+        except Exception as e:  # noqa: BLE001
+            _ESTADO["avisos"].append(f"Pase final «{nombre}» omitido ({type(e).__name__}).")
+    return hechos
 
 # ==============================================================================
 # INTERFAZ HTML (misma para modelo abierto y Haiku)
@@ -1669,7 +2087,7 @@ _PLANTILLA_HTML = r"""
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
           <div><label class="lbl">Máx. Subtemas</label><input type="number" id="maxTemas" value="25" min="3" max="60" /></div>
           <div><label class="lbl">Notas / Prompt</label>
-            <select id="notasPorPaquete"><option value="3">3 notas</option><option value="5" selected>5 notas (Óptimo)</option><option value="6">6 notas (Rápido)</option><option value="8">8 notas</option></select></div>
+            <select id="notasPorPaquete">__OPCIONES_NOTAS__</select></div>
           <div><label class="lbl">En paralelo</label><select id="batchSize">__OPCIONES_LOTE__</select></div>
         </div>
         <div><label class="lbl">URL CSV Hoja de IDs ya analizados <span class="hint">(opcional)</span></label>
@@ -1917,7 +2335,7 @@ _PLANTILLA_HTML = r"""
       permitir_sueltos: $('permitirSueltos').checked, incluir_tema: $('incluirTema').checked,
       incluir_prominencia: $('incluirProminencia').checked, formato_boletin: $('formatoBoletin').checked,
       max_temas: parseInt($('maxTemas').value || '25', 10),
-      notas_por_paquete: parseInt($('notasPorPaquete').value || '5', 10),
+      notas_por_paquete: parseInt($('notasPorPaquete').value || '__NOTAS_DEFECTO__', 10),
       batch_size: parseInt($('batchSize').value || '8', 10),
       analizadas_url: $('analizadasUrl').value, regiones_url: $('regionesUrl').value, internet_url: $('internetUrl').value,
     };
@@ -1937,7 +2355,7 @@ _PLANTILLA_HTML = r"""
     $('kpiDups').textContent = data.duplicadas;
     $('kpiRegiones').textContent = data.regiones_mapeadas;
     $('kpiTemas').textContent = data.temas_unicos;
-    $('costLine').textContent = '💳 ' + data.costo + (data.omitidas_analizadas ? ' · ' + data.omitidas_analizadas + ' filas omitidas (ya analizadas)' : '');
+    $('costLine').textContent = '💳 ' + data.costo + (data.consistencia ? ' · 🧩 ' + data.consistencia : '') + (data.omitidas_analizadas ? ' · ' + data.omitidas_analizadas + ' filas omitidas (ya analizadas)' : '');
     const warn = $('alertWarn');
     if (data.avisos && data.avisos.length) { warn.innerHTML = data.avisos.map(a => '⚠️ ' + escHtml(a)).join('<br>'); warn.style.display = 'block'; }
     else warn.style.display = 'none';
@@ -1990,6 +2408,9 @@ def _html_interfaz():
         "__ETIQUETA_MODELO__": html.escape(ETIQUETA_SELECTOR_MODELO),
         "__OPCIONES_MODELO__": opciones_modelo,
         "__OPCIONES_LOTE__": opciones_lote,
+        "__OPCIONES_NOTAS__": "".join(
+            f'<option value="{v}" {"selected" if v == NOTAS_DEFECTO else ""}>{html.escape(t)}</option>' for v, t in NOTAS_OPCIONES),
+        "__NOTAS_DEFECTO__": str(NOTAS_DEFECTO),
         "__URL_REGIONES__": html.escape(_ESTADO["regiones_url_default"]),
         "__URL_INTERNET__": html.escape(_ESTADO["internet_url_default"]),
         "__PASO1__": "Modelo GPU" if MOTOR == "gpu" else "API Haiku",

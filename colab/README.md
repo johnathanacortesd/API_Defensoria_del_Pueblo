@@ -42,6 +42,22 @@ Si una clave quedó expuesta (en un chat, en el código o en una captura), revó
   con un aviso en vez de fallar.
 - Compatible con pandas 3 si Colab lo actualiza.
 
+## Noticias iguales o similares: mismo tono y subtema (como API_2_Grill)
+
+1. **Grupos con el criterio del repositorio**: `construir_grupos` + `noticias_por_evidencia` de
+   `analyzer_tono_tema.py`, más títulos (≥ 0,92) y contextos (≥ 0,85) casi iguales con rapidfuzz,
+   los mismos umbrales de `motor_haiku.py` en API_2_Grill. Cada grupo se clasifica una sola vez.
+2. **Orden por parecido**: los grupos se ordenan por similitud antes de armar los prompts, así las notas del
+   mismo hecho llegan juntas al modelo.
+3. **Haiku**: páginas de 25 notas (como Grill), rúbrica de tono por *rol* del cliente y rúbrica de subtema
+   de Grill, con salida JSON garantizada (salida estructurada).
+4. **Revisor de consistencia (Haiku)**: busca, sin IA, notas parecidas con subtema o tono distinto y se las
+   muestra a Haiku con título y contexto; si son el mismo hecho, deja un solo subtema y un solo tono.
+5. **Pases finales del repositorio** (sin IA, en las dos celdas): misma nota por pasajes compartidos,
+   variantes del rótulo y mayúsculas/tildes.
+
+El resumen de cada corrida (grupos, candidatos revisados, correcciones y pases) aparece bajo los resultados.
+
 ## Celda de Haiku
 
 - **Rápido**: sin razonamiento, esfuerzo bajo (lo más económico). **Preciso**: razonamiento adaptativo.

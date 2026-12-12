@@ -1,30 +1,14 @@
 # @title ✻ Dossier → Limpieza + Tono y Subtema con Claude Haiku 5.5 { display-mode: "form" }
-# Una sola celda: instala solo lo que falte (segundos), lee el secreto ANTHROPIC_API_KEY de Colab, limpia el dossier
-# igual que la app, agrupa noticias iguales/similares y Haiku pone tono y subtema. Sin claves en el código.
+# Una sola celda. Instala solo lo que falte (segundos), lee el secreto ANTHROPIC_API_KEY de Colab y muestra
+# la interfaz de inmediato. Sin claves en el código.
 ESFUERZO = "medium"  # @param ["low", "medium", "high"]
-PARALELO = 6  # @param {type:"slider", min:1, max:12, step:1}
+PARALELO = 8  # @param {type:"slider", min:1, max:16, step:1}
 TAM_LOTE = 6  # @param {type:"slider", min:1, max:12, step:1}
 
 # =====================================================================
-# 0. INSTALACIÓN SILENCIOSA Y SECRETOS
+# 0. INSTALACIÓN MÍNIMA Y SECRETOS
 # =====================================================================
-import os, sys, time, threading, subprocess, html as _html
-from IPython.display import display, HTML
-
-_T0 = time.time()
-_inst = display(HTML(""), display_id=True)
-
-
-def _estado(msg, pct):
-    _inst.update(HTML(
-        f'<div style="font-family:ui-monospace,Menlo,monospace;background:#faf9f5;border:1px solid #e8e6dc;'
-        f'border-radius:10px;padding:10px 14px;max-width:1040px;color:#141413"><b style="color:#d97757">✻</b> '
-        f'{_html.escape(msg)} <span style="float:right;color:#73726c">⏱ {int(time.time() - _T0)} s</span>'
-        f'<div style="height:6px;background:#f0eee6;border-radius:6px;margin-top:8px;overflow:hidden">'
-        f'<div style="width:{pct}%;height:100%;background:#d97757"></div></div></div>'))
-
-
-import importlib.util, shutil
+import os, sys, time, threading, subprocess, shutil, importlib.util
 
 
 def _instalar_faltantes(paquetes):
@@ -36,22 +20,19 @@ def _instalar_faltantes(paquetes):
             faltan.append("anthropic>=1")
     except Exception:
         pass
-    if not faltan:
-        return []
-    cmd = (["uv", "pip", "install", "--system", "-q"] if shutil.which("uv")
-           else [sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check"])
-    r = subprocess.run(cmd + faltan, capture_output=True, text=True)
-    if r.returncode != 0:
-        print("⚠️ instalación:", r.stderr[-600:])
-    importlib.invalidate_caches()
-    return faltan
+    if faltan:
+        print("Instalando:", ", ".join(faltan), "…")
+        cmd = (["uv", "pip", "install", "--system", "-q"] if shutil.which("uv")
+               else [sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check"])
+        r = subprocess.run(cmd + faltan, capture_output=True, text=True)
+        if r.returncode != 0:
+            print("⚠️ instalación:", r.stderr[-600:])
+        importlib.invalidate_caches()
 
 
-_estado("Revisando paquetes…", 10)
-_faltaban = _instalar_faltantes([("anthropic", "anthropic>=1"), ("python_calamine", "python-calamine"),
-                                 ("xlsxwriter", "xlsxwriter"), ("openpyxl", "openpyxl"), ("unidecode", "unidecode"),
-                                 ("sklearn", "scikit-learn"), ("ipywidgets", "ipywidgets")])
-_estado("Leyendo secretos de Colab…", 70)
+_instalar_faltantes([("anthropic", "anthropic>=1"), ("python_calamine", "python-calamine"),
+                     ("xlsxwriter", "xlsxwriter"), ("openpyxl", "openpyxl"), ("unidecode", "unidecode"),
+                     ("sklearn", "scikit-learn")])
 
 
 def _secreto(nombre):
@@ -81,9 +62,14 @@ import json as _json
 
 MODELO_IA = "claude-haiku-5-5"
 NOMBRE_MOTOR = "Claude Haiku 5.5"
-MOTOR_DETALLE = f"{MODELO_IA} · esfuerzo {ESFUERZO} · {PARALELO} en paralelo · lotes de {TAM_LOTE} grupos"
+MOTOR_DETALLE = f"{MODELO_IA} · esfuerzo {ESFUERZO} · {PARALELO} en paralelo"
+MOTOR_ESTADO = {"listo": True, "pct": None, "msg": f"{NOMBRE_MOTOR} listo (API)", "error": None}
 _cliente_ia = anthropic.Anthropic(api_key=SECRETOS["ANTHROPIC_API_KEY"], max_retries=4, timeout=300)
 USO = _Counter()
+
+
+def esperar_motor(ui):
+    pass
 
 
 def reiniciar_uso():
@@ -143,9 +129,6 @@ def motor_lote(peticiones, avance=None):
             if avance:
                 avance(hechas, len(peticiones))
     return res
-
-
-_estado("Listo. Completa el formulario de abajo.", 100)
 
 # =====================================================================
 # 1. LIMPIEZA (réplica de pipeline.py de la app, sin el cliente fijo)
@@ -1244,6 +1227,7 @@ def procesar(file_bytes, nombre_archivo, cfg, ui):
     peticiones = [(system, "# Subtemas que ya existen hoy\n" + subt_exist + "\n\n# Notas a clasificar\n"
                    + json.dumps(lote, ensure_ascii=False, indent=1), ESQUEMA_LOTE) for lote in lotes]
     ui.paso("ia", 35, f"Clasificando {len(grupos)} grupos con {NOMBRE_MOTOR} ({len(lotes)} peticiones)…")
+    esperar_motor(ui)
     salidas = motor_lote(peticiones, avance=lambda h, t: ui.progreso(35 + int(45 * h / max(1, t)),
                                                                          f"{NOMBRE_MOTOR}: {h}/{t} peticiones"))
     decision = {}
@@ -1356,46 +1340,19 @@ def procesar(file_bytes, nombre_archivo, cfg, ui):
             "medios_sin_region": medios_sin_region}
 
 # =====================================================================
-# 6. INTERFAZ (estilo Claude Code · tema claro)
+# 6. INTERFAZ (HTML + JS propio, estilo Claude Code · tema claro)
+#    El formulario aparece de inmediato; el reloj corre en el navegador y el
+#    avance se consulta a Python cada 0,7 s (el proceso corre en un hilo).
 # =====================================================================
-import ipywidgets as W
-from IPython.display import display, HTML
-
-CSS = """
-<style>
-.cc-wrap{font-family:ui-monospace,'JetBrains Mono','SF Mono',Menlo,Consolas,monospace;color:#141413;
-  background:#faf9f5;border:1px solid #e8e6dc;border-radius:12px;padding:18px 20px;max-width:1040px}
-.cc-head{font-family:ui-monospace,'JetBrains Mono',Menlo,monospace;border:1px solid #d97757;border-radius:10px;padding:12px 16px;background:#fff;margin-bottom:14px}
-.cc-head .t{font-size:15px;font-weight:600}.cc-head .t b{color:#d97757}
-.cc-head .s{color:#73726c;font-size:12px;margin-top:4px}
-.cc-sec{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#73726c;margin:12px 0 6px}
-.cc-panel{background:#fff;border:1px solid #e8e6dc;border-radius:10px;padding:14px 16px;margin-top:12px;
-  font-family:ui-monospace,'JetBrains Mono',Menlo,monospace;font-size:13px;color:#141413}
-.cc-bar{height:8px;background:#f0eee6;border-radius:6px;overflow:hidden;margin:10px 0 4px}
-.cc-bar>div{height:100%;background:linear-gradient(90deg,#d97757,#c15f3c);transition:width .3s}
-.cc-row{display:flex;justify-content:space-between;color:#73726c;font-size:12px}
-.cc-step{padding:2px 0;white-space:pre-wrap}.cc-ok{color:#2e7d4f}.cc-run{color:#d97757;font-weight:600}
-.cc-pend{color:#b0aea5}.cc-err{color:#c0392b;font-weight:600}.cc-sub{color:#73726c;padding-left:22px}
-.cc-kpis{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
-.cc-kpi{border:1px solid #e8e6dc;border-radius:8px;padding:8px 12px;background:#faf9f5;min-width:110px}
-.cc-kpi .n{font-size:20px;font-weight:600}.cc-kpi .l{font-size:11px;color:#73726c}
-.cc-tab{border-collapse:collapse;width:100%;font-size:12px;margin-top:6px}
-.cc-tab td,.cc-tab th{border-bottom:1px solid #f0eee6;padding:4px 6px;text-align:left;vertical-align:top}
-.cc-tab th{color:#73726c;font-weight:500}
-.cc-chip{display:inline-block;border-radius:999px;padding:1px 8px;font-size:11px;margin-right:4px}
-.cc-pos{background:#e6f2ea;color:#2e7d4f}.cc-neu{background:#f0eee6;color:#57534e}.cc-neg{background:#fbe9e7;color:#c0392b}
-.cc-input input,.cc-input textarea{font-family:ui-monospace,Menlo,monospace!important;background:#fff!important;
-  border:1px solid #e8e6dc!important;border-radius:6px!important;color:#141413!important}
-.cc-btn button,.cc-btn{background:#d97757!important;color:#fff!important;border-radius:8px!important;
-  font-family:ui-monospace,Menlo,monospace!important;font-weight:600!important;border:none!important}
-.widget-label{color:#3d3d3a!important;font-family:ui-monospace,Menlo,monospace!important;font-size:12px!important}
-</style>
-"""
+import base64 as _b64
+from IPython.display import display, HTML, JSON
 
 PASOS = [("leer", "Leer el Excel e hipervínculos"), ("limpiar", "Limpiar y normalizar"),
          ("dups", "Menciones y duplicadas"), ("texto", "Contexto analizado y texto"),
          ("reglas", "Reglas: consolidado, Foto, contenido relacionado"), ("agrupar", "Agrupar notas iguales o similares"),
          ("ia", "Tono y subtema"), ("unificar", "Unificar y validar subtemas"), ("excel", "Generar Excel")]
+ESTADO = {"fase": "inactivo", "pct": 0, "msg": "", "activo": None, "avisos": [], "error": None,
+          "resultado": None, "archivo": None, "nombre": None, "entregado": True, "t0": 0}
 
 
 def _fmt(seg):
@@ -1403,216 +1360,317 @@ def _fmt(seg):
     return f"{seg // 60:02d}:{seg % 60:02d}"
 
 
-class Panel:
-    def __init__(self, widget):
-        self.w, self.lock = widget, threading.Lock()
-        self.reset()
-
-    def reset(self):
-        self.t0, self.pct, self.msg, self.activo, self.hechos = time.time(), 0, "Esperando…", None, []
-        self.avisos, self.final, self.error, self.vivo = [], None, None, False
-
-    def _html(self):
-        filas = []
-        orden = [k for k, _ in PASOS]
-        ia = orden.index(self.activo) if self.activo in orden else -1
-        for i, (k, nombre) in enumerate(PASOS):
-            if self.error and k == self.activo:
-                filas.append(f'<div class="cc-step cc-err">✗ {nombre}</div>')
-            elif i < ia or (self.final and not self.error):
-                filas.append(f'<div class="cc-step cc-ok">⏺ {nombre}</div>')
-            elif i == ia:
-                giro = "✻✳✶✢"[int(time.time() * 3) % 4]
-                filas.append(f'<div class="cc-step cc-run">{giro} {nombre}…</div>'
-                             f'<div class="cc-step cc-sub">⎿ {html.escape(self.msg)}</div>')
-            else:
-                filas.append(f'<div class="cc-step cc-pend">○ {nombre}</div>')
-        av = "".join(f'<div class="cc-step cc-sub">⚠ {html.escape(a)}</div>' for a in self.avisos[-4:])
-        err = f'<div class="cc-step cc-err" style="margin-top:8px">✗ {html.escape(self.error)}</div>' if self.error else ""
-        return (f'<div class="cc-panel"><div class="cc-row"><span>{NOMBRE_MOTOR} · {MOTOR_DETALLE}</span>'
-                f'<span>⏱ {_fmt(time.time() - self.t0)}</span></div>'
-                f'<div class="cc-bar"><div style="width:{self.pct}%"></div></div>'
-                f'<div class="cc-row"><span>{self.pct}%</span><span>{html.escape(self.msg[:90])}</span></div>'
-                f'<div style="margin-top:10px">{"".join(filas)}</div>{av}{err}{self.final or ""}</div>')
-
-    def pintar(self):
-        with self.lock:
-            self.w.value = self._html()
-
-    def _latido(self):
-        while self.vivo:
-            self.pintar()
-            time.sleep(0.5)
-
-    def iniciar(self):
-        self.reset()
-        self.vivo = True
-        threading.Thread(target=self._latido, daemon=True).start()
-
-    def detener(self):
-        self.vivo = False
-        self.pintar()
-
-    # API que usa procesar()
+class _UI:
+    """Adaptador que usa procesar(): escribe el avance en ESTADO."""
     def paso(self, clave, pct, msg):
-        self.activo, self.pct, self.msg = clave, max(self.pct, int(pct)), msg
+        ESTADO.update(activo=clave, pct=max(ESTADO["pct"], int(pct)), msg=msg)
 
     def progreso(self, pct, msg=None):
-        self.pct = max(self.pct, min(99, int(pct)))
+        ESTADO["pct"] = max(ESTADO["pct"], min(99, int(pct)))
         if msg:
-            self.msg = msg
+            ESTADO["msg"] = msg
 
     def aviso(self, msg):
-        self.avisos.append(str(msg))
+        ESTADO["avisos"].append(str(msg))
 
 
 def _chip(t):
-    c = {"Positivo": "cc-pos", "Negativo": "cc-neg"}.get(t, "cc-neu")
-    return f'<span class="cc-chip {c}">{html.escape(str(t))}</span>'
+    c = {"Positivo": "pos", "Negativo": "neg"}.get(t, "neu")
+    return f'<span class="chip {c}">{html.escape(str(t))}</span>'
 
 
 def html_resultado(r, seg):
     k = r["resumen"]
     kpis = [(r["total"], "filas"), (r["unicas"], "únicas"), (r["duplicadas"], "duplicadas"),
             (k.get("grupos", 0), "grupos IA"), (len(r["revision"]), "a revisar"), (_fmt(seg), "tiempo")]
-    kp = "".join(f'<div class="cc-kpi"><div class="n">{n}</div><div class="l">{l}</div></div>' for n, l in kpis)
+    kp = "".join(f'<div class="kpi"><div class="n">{n}</div><div class="l">{l}</div></div>' for n, l in kpis)
     tot = sum(r["tonos"].values()) or 1
-    tonos = " ".join(f'{_chip(t)}{n} ({n * 100 / tot:.0f}%)' for t, n in r["tonos"].most_common())
-    subt = "".join(f"<tr><td>{html.escape(s)}</td><td>{n}</td></tr>" for s, n in r["subtemas"])
+    tonos = " ".join(f'{_chip(t)}<span class="mut">{n} ({n * 100 / tot:.0f}%)</span>' for t, n in r["tonos"].most_common())
+    subt = "".join(f"<tr><td>{html.escape(s)}</td><td class='num'>{n}</td></tr>" for s, n in r["subtemas"])
     rev = "".join(f'<tr><td>{d["ID Noticia"]}</td><td>{html.escape(d["Título"][:90])}</td><td>{_chip(d["Tono_IA"])}</td>'
-                  f'<td>{html.escape(d["Subtema_IA"])}</td><td>{html.escape(d["Motivo"][:120])}</td></tr>'
+                  f'<td>{html.escape(d["Subtema_IA"])}</td><td class="mut">{html.escape(d["Motivo"][:120])}</td></tr>'
                   for d in r["revision"][:25])
     tiempos = " · ".join(f"{n}: {s:.1f}s" for n, s in r["tiempos"])
-    extra = []
-    for clave, etq in (("del_consolidado", "del consolidado"), ("duplicadas_consolidado", "duplicadas vs consolidado"),
-                       ("foto", "Foto"), ("cont_relacionado", "contenido relacionado"), ("unificados", "subtemas unificados")):
-        if k.get(clave):
-            extra.append(f"{k[clave]} {etq}")
-    msr = (f'<div class="cc-sub">Medios sin región: {html.escape(", ".join(r["medios_sin_region"][:15]))}</div>'
+    extra = [f"{k[c]} {e}" for c, e in (("del_consolidado", "del consolidado"),
+                                         ("duplicadas_consolidado", "duplicadas vs consolidado"), ("foto", "Foto"),
+                                         ("cont_relacionado", "contenido relacionado"),
+                                         ("unificados", "subtemas unificados")) if k.get(c)]
+    msr = (f'<div class="mut">Medios sin región: {html.escape(", ".join(r["medios_sin_region"][:15]))}</div>'
            if r["medios_sin_region"] else "")
-    return (f'<div style="margin-top:12px;border-top:1px solid #f0eee6;padding-top:10px">'
-            f'<div class="cc-ok">⏺ Listo: <b>{html.escape(r["nombre"])}</b> (se descarga solo; copia en /content/resultados)</div>'
-            f'<div class="cc-kpis">{kp}</div><div class="cc-sec">Tonos (sin duplicadas)</div><div>{tonos or "—"}</div>'
-            f'<div class="cc-sub" style="padding-left:0;margin-top:4px">{" · ".join(extra)}</div>{msr}'
-            f'<div class="cc-sec">Subtemas con más notas</div><table class="cc-tab"><tr><th>Subtema</th><th>Notas</th></tr>{subt}</table>'
-            + (f'<div class="cc-sec">Casos dudosos (hoja «Revisar IA»)</div><table class="cc-tab"><tr><th>ID</th><th>Título</th>'
+    return (f'<div class="kpis">{kp}</div><div class="sec">Tonos (sin duplicadas)</div><div>{tonos or "—"}</div>'
+            f'<div class="mut" style="margin-top:4px">{" · ".join(extra)}</div>{msr}'
+            f'<div class="sec">Subtemas con más notas</div><table><tr><th>Subtema</th><th>Notas</th></tr>{subt}</table>'
+            + (f'<div class="sec">Casos dudosos · hoja «Revisar IA»</div><table><tr><th>ID</th><th>Título</th>'
                f'<th>Tono</th><th>Subtema</th><th>Motivo</th></tr>{rev}</table>' if rev else "")
-            + f'<div class="cc-sec">Tiempos</div><div class="cc-sub" style="padding-left:0">{tiempos}</div>'
-            f'<div class="cc-sub" style="padding-left:0">{html.escape(costo_texto())}</div></div>')
+            + f'<div class="sec">Tiempos</div><div class="mut">{tiempos}</div>'
+            f'<div class="mut">{html.escape(costo_texto())}</div>')
 
 
-def _archivo(up):
-    v = up.value
-    if not v:
-        return None, None
-    if isinstance(v, dict):  # ipywidgets 7
-        nombre, info = next(iter(v.items()))
-        return nombre, bytes(info["content"])
-    item = v[0]  # ipywidgets 8
-    if isinstance(item, dict):
-        return item.get("name"), bytes(item["content"])
-    return item.name, bytes(item.content)
+def _hilo_proceso(cfg, datos, nombre):
+    try:
+        reiniciar_uso()
+        r = procesar(datos, nombre, cfg, _UI())
+        with open(r["ruta"], "rb") as fh:
+            ESTADO["archivo"] = _b64.b64encode(fh.read()).decode()
+        ESTADO.update(nombre=r["nombre"], resultado=html_resultado(r, time.time() - ESTADO["t0"]),
+                      pct=100, msg="Completado", activo="excel", fase="listo", entregado=False)
+    except Exception as exc:
+        import traceback
+        traceback.print_exc()
+        ESTADO.update(fase="error", error=str(exc) if isinstance(exc, ErrorProceso) else f"{type(exc).__name__}: {exc}")
 
 
 def _lista(txt):
     return [x.strip() for x in re.split(r"[,;\n]", txt or "") if x.strip()]
 
 
+def _cb_iniciar(p):
+    if ESTADO["fase"] == "corriendo":
+        return JSON({"ok": False, "error": "Ya hay un proceso en curso."})
+    try:
+        if not (p.get("marca") or "").strip():
+            raise ErrorProceso("Escribe la marca del cliente.")
+        datos, nombre = None, p.get("nombre_dossier") or "dossier.xlsx"
+        if p.get("dossier"):
+            datos = _b64.b64decode(p["dossier"])
+        elif (p.get("ruta") or "").strip():
+            ruta = p["ruta"].strip()
+            if not os.path.exists(ruta):
+                raise ErrorProceso(f"No existe la ruta {ruta}")
+            nombre = os.path.basename(ruta)
+            with open(ruta, "rb") as fh:
+                datos = fh.read()
+        if not datos:
+            raise ErrorProceso("Sube el dossier .xlsx o escribe su ruta.")
+        bol = bool(p.get("boletin"))
+        cm, ct = int(p.get("corte_m") or 13), int(p.get("corte_t") or 18)
+        if bol and cm >= ct:
+            raise ErrorProceso("El corte de la mañana debe ser menor que el de la tarde.")
+        cfg = {"marca": p["marca"].strip(), "aliases": _lista(p.get("alias")), "voceros": _lista(p.get("voceros")),
+               "reglas": p.get("reglas") or "", "umbral": float(p.get("umbral") or 0.4),
+               "max_filas": int(p.get("max_filas") or 1000), "boletin": bol,
+               "etq_m": (p.get("etq_m") or "1:00 p.m.").strip(), "etq_t": (p.get("etq_t") or "6:00 p.m.").strip(),
+               "corte_m": cm, "corte_t": ct,
+               "consolidado": _b64.b64decode(p["consolidado"]) if p.get("consolidado") else None}
+    except Exception as exc:
+        return JSON({"ok": False, "error": str(exc)})
+    ESTADO.update(fase="corriendo", pct=1, msg="Iniciando…", activo="leer", avisos=[], error=None, resultado=None,
+                  archivo=None, nombre=None, entregado=True, t0=time.time())
+    threading.Thread(target=_hilo_proceso, args=(cfg, datos, nombre), daemon=True).start()
+    return JSON({"ok": True})
+
+
+def _cb_estado():
+    e = {k: ESTADO[k] for k in ("fase", "pct", "msg", "activo", "error", "resultado", "nombre")}
+    e["avisos"] = ESTADO["avisos"][-4:]
+    e["motor"] = dict(MOTOR_ESTADO)
+    if ESTADO["fase"] == "listo" and not ESTADO["entregado"]:
+        e["archivo"], ESTADO["entregado"] = ESTADO["archivo"], True
+    return JSON(e)
+
+
+def _cb_descargar():
+    return JSON({"archivo": ESTADO["archivo"], "nombre": ESTADO["nombre"]})
+
+
+_PLANTILLA = r"""
+<style>
+#APP *{box-sizing:border-box}
+#APP{--bg:#faf9f5;--card:#fff;--bd:#e8e6dc;--tx:#141413;--mut:#73726c;--ac:#d97757;--ac2:#c15f3c;--ok:#2e7d4f;--err:#c0392b;
+  font-family:ui-monospace,'JetBrains Mono','SF Mono',Menlo,Consolas,monospace;color:var(--tx);background:var(--bg);
+  border:1px solid var(--bd);border-radius:14px;padding:20px 22px;max-width:1060px;font-size:13px;line-height:1.45}
+#APP .head{border:1px solid var(--ac);border-radius:10px;background:var(--card);padding:12px 16px;margin-bottom:16px}
+#APP .head .t{font-size:15px;font-weight:600}#APP .ast{color:var(--ac)}
+#APP .mut{color:var(--mut)}#APP .motor{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12px}
+#APP .mbar{flex:1;height:5px;background:#f0eee6;border-radius:4px;overflow:hidden;max-width:260px}
+#APP .mbar>div{height:100%;background:var(--ac);transition:width .4s}
+#APP .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}
+#APP .full{grid-column:1 / -1}
+#APP label{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin-bottom:4px}
+#APP input[type=text],#APP input[type=number],#APP textarea{width:100%;font:inherit;color:var(--tx);background:var(--card);
+  border:1px solid var(--bd);border-radius:8px;padding:8px 10px;outline:none}
+#APP input:focus,#APP textarea:focus{border-color:var(--ac);box-shadow:0 0 0 3px rgba(217,119,87,.12)}
+#APP textarea{min-height:58px;resize:vertical}
+#APP .drop{border:1.5px dashed #d6d2c4;border-radius:10px;background:var(--card);padding:14px;text-align:center;cursor:pointer;
+  color:var(--mut);transition:.15s}
+#APP .drop:hover,#APP .drop.over{border-color:var(--ac);color:var(--tx);background:#fffaf7}
+#APP .drop b{color:var(--tx)}#APP .drop.ok{border-style:solid;border-color:var(--ok);color:var(--ok)}
+#APP .row{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+#APP input[type=range]{accent-color:var(--ac);width:220px}#APP input[type=checkbox]{accent-color:var(--ac)}
+#APP details{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px 12px}
+#APP summary{cursor:pointer;color:var(--mut)}
+#APP button{font:inherit;font-weight:600;border:none;border-radius:9px;padding:10px 20px;cursor:pointer;
+  background:var(--ac);color:#fff;transition:.15s}
+#APP button:hover{background:var(--ac2)}#APP button:disabled{background:#e3ddd3;color:#9b968d;cursor:default}
+#APP .panel{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px 16px;margin-top:16px;display:none}
+#APP .bar{height:8px;background:#f0eee6;border-radius:6px;overflow:hidden;margin:10px 0 4px}
+#APP .bar>div{height:100%;width:0;background:linear-gradient(90deg,var(--ac),var(--ac2));transition:width .5s}
+#APP .sp{display:flex;justify-content:space-between;color:var(--mut);font-size:12px}
+#APP .step{padding:2px 0}#APP .ok{color:var(--ok)}#APP .run{color:var(--ac);font-weight:600}#APP .pend{color:#b9b6ac}
+#APP .err{color:var(--err);font-weight:600}#APP .sub{color:var(--mut);padding-left:20px}
+#APP .kpis{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
+#APP .kpi{border:1px solid var(--bd);border-radius:8px;padding:8px 12px;background:var(--bg);min-width:105px}
+#APP .kpi .n{font-size:20px;font-weight:600}#APP .kpi .l{font-size:11px;color:var(--mut)}
+#APP .sec{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin:14px 0 6px}
+#APP table{border-collapse:collapse;width:100%;font-size:12px}
+#APP td,#APP th{border-bottom:1px solid #f0eee6;padding:5px 6px;text-align:left;vertical-align:top}
+#APP th{color:var(--mut);font-weight:500}#APP td.num{text-align:right}
+#APP .chip{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11px;margin:0 4px 0 8px}
+#APP .chip.pos{background:#e6f2ea;color:#2e7d4f}#APP .chip.neu{background:#f0eee6;color:#57534e}
+#APP .chip.neg{background:#fbe9e7;color:#c0392b}
+#APP .spin{display:inline-block;width:1.2em}
+</style>
+<div id="APP">
+  <div class="head">
+    <div class="t"><span class="ast">✻</span> Dossier · Limpieza + Tono y Subtema <span class="mut">· __MOTOR__</span></div>
+    <div class="mut" style="margin-top:4px">Lee el XLSX con sus enlaces incrustados, limpia, detecta duplicadas, arma «texto»
+      con las menciones de la marca, agrupa noticias iguales o similares y les pone el mismo tono y subtema.</div>
+    <div class="motor"><span id="APPmicon">●</span><span id="APPmtxt">Conectando…</span>
+      <div class="mbar" id="APPmbarw"><div id="APPmbar" style="width:0"></div></div></div>
+  </div>
+  <div class="grid">
+    <div class="full"><label>Marca *</label><input type="text" id="APPmarca" placeholder="Ej.: Universidad Simón Bolívar"></div>
+    <div><label>Alias</label><textarea id="APPalias" placeholder="Separados por coma: Unisimón, la Simón Bolívar"></textarea></div>
+    <div><label>Voceros</label><textarea id="APPvoceros" placeholder="José Consuegra, María Pérez"></textarea></div>
+    <div><label>Dossier .xlsx *</label><div class="drop" id="APPd1"><b>Arrastra el dossier</b> o haz clic</div>
+      <input type="file" id="APPf1" accept=".xlsx" style="display:none"></div>
+    <div><label>Consolidado del día (opcional)</label><div class="drop" id="APPd2"><b>Arrastra el consolidado</b> o haz clic</div>
+      <input type="file" id="APPf2" accept=".xlsx" style="display:none"></div>
+    <div class="full"><details><summary>Opciones: ruta, reglas del cliente, similitud, boletín</summary>
+      <div class="grid" style="margin-top:10px">
+        <div class="full"><label>…o ruta del dossier en Colab</label><input type="text" id="APPruta" placeholder="/content/Dossier.xlsx o /content/drive/MyDrive/…"></div>
+        <div class="full"><label>Reglas extra del cliente</label><textarea id="APPreglas" placeholder="Criterios propios: subtemas fijos, qué cuenta como positivo, ejemplos…"></textarea></div>
+        <div><label>Similitud para agrupar: <span id="APPuval">0.40</span></label>
+          <input type="range" id="APPumbral" min="0.2" max="0.95" step="0.01" value="0.40">
+          <div class="mut" style="font-size:11px">Sube si junta hechos distintos; baja si deja separadas notas iguales.</div></div>
+        <div><label>Máximo de filas</label><input type="number" id="APPmax" value="1000" min="10" max="20000"></div>
+        <div class="full row"><label style="margin:0;text-transform:none;letter-spacing:0;color:var(--tx)">
+          <input type="checkbox" id="APPbol"> Formato boletín (FECHA INFORME y HORA B)</label></div>
+        <div><label>Boletín mañana / corte (h)</label><div class="row"><input type="text" id="APPem" value="1:00 p.m." style="width:120px">
+          <input type="number" id="APPcm" value="13" min="0" max="23" style="width:80px"></div></div>
+        <div><label>Boletín tarde / corte (h)</label><div class="row"><input type="text" id="APPet" value="6:00 p.m." style="width:120px">
+          <input type="number" id="APPct" value="18" min="0" max="23" style="width:80px"></div></div>
+      </div></details></div>
+    <div class="full row"><button id="APPgo">▶ Procesar dossier</button><span class="mut" id="APPnota"></span></div>
+  </div>
+  <div class="panel" id="APPpanel">
+    <div class="sp"><span id="APPestado">Procesando…</span><span>⏱ <span id="APPreloj">00:00</span></span></div>
+    <div class="bar"><div id="APPbar"></div></div>
+    <div class="sp"><span id="APPpct">0%</span><span id="APPmsg"></span></div>
+    <div id="APPpasos" style="margin-top:10px"></div>
+    <div id="APPres"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const P = "APP", PASOS = __PASOS__;
+  const $ = id => document.getElementById(P + id);
+  const call = async (fn, args) => {
+    const r = await google.colab.kernel.invokeFunction(P + fn, args || [], {});
+    return r.data["application/json"];
+  };
+  const files = {d1: null, d2: null};
+  const leer = f => new Promise(ok => { const r = new FileReader();
+    r.onload = () => ok(r.result.split(",")[1]); r.readAsDataURL(f); });
+  function zona(dz, inp, key) {
+    const z = $(dz), i = $(inp);
+    const set = f => { if (!f) return; files[key] = f; z.classList.add("ok");
+      z.innerHTML = "✓ <b>" + f.name + "</b> · " + (f.size / 1048576).toFixed(2) + " MB"; };
+    z.onclick = () => i.click(); i.onchange = () => set(i.files[0]);
+    z.ondragover = e => { e.preventDefault(); z.classList.add("over"); };
+    z.ondragleave = () => z.classList.remove("over");
+    z.ondrop = e => { e.preventDefault(); z.classList.remove("over"); set(e.dataTransfer.files[0]); };
+  }
+  zona("d1", "f1", "d1"); zona("d2", "f2", "d2");
+  $("umbral").oninput = () => $("uval").textContent = (+$("umbral").value).toFixed(2);
+  const fmt = s => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+  const GIRO = "✻✳✶✢";
+  let t0 = 0, reloj = null, corriendo = false, giro = 0, ocupado = false, ultimo = {};
+  const esc = s => String(s || "").replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
+  function bajar(b64, nombre) {
+    const bin = atob(b64), u = new Uint8Array(bin.length);
+    for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([u], {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
+    a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+  }
+  function pintarMotor(m) {
+    if (!m) return;
+    $("mtxt").textContent = m.msg || "";
+    $("micon").style.color = m.error ? "#c0392b" : (m.listo ? "#2e7d4f" : "#d97757");
+    $("micon").textContent = m.error ? "✗" : (m.listo ? "●" : GIRO[giro % 4]);
+    $("mbarw").style.display = (m.listo || m.error || m.pct === null || m.pct === undefined) ? "none" : "";
+    if (m.pct !== null && m.pct !== undefined) $("mbar").style.width = m.pct + "%";
+  }
+  function pintar(e) {
+    pintarMotor(e.motor);
+    if (!corriendo && e.fase !== "listo" && e.fase !== "error") return;
+    if (!corriendo && !e.archivo && !e.error) return;
+    $("pct").textContent = e.pct + "%"; $("msg").textContent = e.msg || ""; $("bar").style.width = e.pct + "%";
+    const ia = PASOS.findIndex(p => p[0] === e.activo);
+    $("pasos").innerHTML = PASOS.map((p, i) => {
+      if (e.fase === "error" && i === ia) return '<div class="step err">✗ ' + p[1] + '</div>';
+      if (i < ia || e.fase === "listo") return '<div class="step ok">⏺ ' + p[1] + '</div>';
+      if (i === ia) return '<div class="step run"><span class="spin">' + GIRO[giro % 4] + '</span>' + p[1] +
+        '…</div><div class="step sub">⎿ ' + esc(e.msg) + '</div>';
+      return '<div class="step pend">○ ' + p[1] + '</div>'; }).join("") +
+      (e.avisos || []).map(a => '<div class="step sub">⚠ ' + esc(a) + '</div>').join("") +
+      (e.error ? '<div class="step err" style="margin-top:8px">✗ ' + esc(e.error) + '</div>' : "");
+    if (e.fase === "listo" || e.fase === "error") {
+      corriendo = false; clearInterval(reloj); $("go").disabled = false;
+      $("estado").innerHTML = e.fase === "listo" ? '<span class="ok">⏺ Listo · ' + esc(e.nombre) + '</span>'
+                                                 : '<span class="err">Se detuvo</span>';
+      if (e.fase === "listo") {
+        $("res").innerHTML = '<div class="row" style="margin-top:12px"><button id="' + P + 'dl">⬇ Descargar Excel</button>' +
+          '<span class="mut">también queda en /content/resultados</span></div>' + (e.resultado || "");
+        $("dl").onclick = async () => { const d = await call("descargar"); if (d.archivo) bajar(d.archivo, d.nombre); };
+        if (e.archivo) bajar(e.archivo, e.nombre);
+      }
+    }
+  }
+  // animación local (no depende de Python)
+  setInterval(() => { giro++; document.querySelectorAll("#" + P + " .spin").forEach(s => s.textContent = GIRO[giro % 4]);
+    if (ultimo.motor && !ultimo.motor.listo && !ultimo.motor.error) $("micon").textContent = GIRO[giro % 4]; }, 250);
+  async function tick() {
+    if (ocupado) return; ocupado = true;
+    try { ultimo = await call("estado"); pintar(ultimo); }
+    catch (err) { $("mtxt").textContent = "Esperando a Colab…"; }
+    ocupado = false;
+  }
+  setInterval(tick, 700); tick();
+  $("go").onclick = async () => {
+    $("go").disabled = true; $("nota").textContent = "Enviando archivos…";
+    const p = {marca: $("marca").value, alias: $("alias").value, voceros: $("voceros").value, reglas: $("reglas").value,
+      ruta: $("ruta").value, umbral: $("umbral").value, max_filas: $("max").value, boletin: $("bol").checked,
+      etq_m: $("em").value, etq_t: $("et").value, corte_m: $("cm").value, corte_t: $("ct").value};
+    try {
+      if (files.d1) { p.dossier = await leer(files.d1); p.nombre_dossier = files.d1.name; }
+      if (files.d2) p.consolidado = await leer(files.d2);
+      const r = await call("iniciar", [p]);
+      $("nota").textContent = "";
+      if (!r.ok) { $("go").disabled = false; $("nota").innerHTML = '<span class="err">✗ ' + esc(r.error) + '</span>'; return; }
+    } catch (err) { $("go").disabled = false; $("nota").innerHTML = '<span class="err">✗ ' + esc(err) + '</span>'; return; }
+    corriendo = true; t0 = Date.now(); $("panel").style.display = "block"; $("res").innerHTML = ""; $("pasos").innerHTML = "";
+    $("estado").textContent = "Procesando…"; $("reloj").textContent = "00:00"; $("bar").style.width = "1%";
+    clearInterval(reloj); reloj = setInterval(() => $("reloj").textContent = fmt((Date.now() - t0) / 1000), 250);
+  };
+})();
+</script>
+"""
+
+
 def lanzar_interfaz():
-    L = W.Layout
-    est = {"description_width": "150px"}
-    marca = W.Text(description="Marca *", placeholder="Ej.: Universidad Simón Bolívar", style=est, layout=L(width="98%"))
-    alias = W.Textarea(description="Alias", placeholder="Separados por coma o salto de línea: Unisimón, la Simón Bolívar",
-                       style=est, layout=L(width="98%", height="60px"))
-    voceros = W.Textarea(description="Voceros", placeholder="José Consuegra, María Pérez",
-                         style=est, layout=L(width="98%", height="60px"))
-    reglas = W.Textarea(description="Reglas extra", placeholder="(Opcional) criterios propios del cliente: subtemas fijos, "
-                        "qué cuenta como positivo, ejemplos…", style=est, layout=L(width="98%", height="70px"))
-    for w in (marca, alias, voceros, reglas):
-        w.add_class("cc-input")
-    dossier = W.FileUpload(accept=".xlsx", multiple=False, description="Dossier .xlsx")
-    ruta = W.Text(description="o ruta", placeholder="/content/Dossier.xlsx  (o /content/drive/MyDrive/…)", style=est,
-                  layout=L(width="98%"))
-    consol = W.FileUpload(accept=".xlsx", multiple=False, description="Consolidado (opc.)")
-    umbral = W.FloatSlider(value=0.40, min=0.20, max=0.95, step=0.01, description="Similitud grupos",
-                           style=est, layout=L(width="60%"), readout_format=".2f")
-    max_filas = W.BoundedIntText(value=1000, min=10, max=20000, description="Máx. filas", style=est, layout=L(width="260px"))
-    boletin = W.Checkbox(value=False, description="Formato boletín (FECHA INFORME / HORA B)", indent=False)
-    etq_m = W.Text(value="1:00 p.m.", description="Boletín mañana", style=est, layout=L(width="300px"))
-    etq_t = W.Text(value="6:00 p.m.", description="Boletín tarde", style=est, layout=L(width="300px"))
-    corte_m = W.BoundedIntText(value=13, min=0, max=23, description="Corte mañana (h)", style=est, layout=L(width="260px"))
-    corte_t = W.BoundedIntText(value=18, min=0, max=23, description="Corte tarde (h)", style=est, layout=L(width="260px"))
-    caja_bol = W.VBox([W.HBox([etq_m, corte_m]), W.HBox([etq_t, corte_t])], layout=L(display="none"))
-    boletin.observe(lambda c: setattr(caja_bol.layout, "display", "flex" if c["new"] else "none"), "value")
-    boton = W.Button(description="▶  Procesar dossier", layout=L(width="240px", height="40px"))
-    boton.add_class("cc-btn")
-    panel_w = W.HTML()
-    salida = W.Output()
-    panel = Panel(panel_w)
-
-    cabecera = W.HTML(CSS + f"""
-      <div class="cc-head"><div class="t"><b>✻</b> Dossier · Limpieza + Tono y Subtema <span style="color:#73726c">({NOMBRE_MOTOR})</span></div>
-      <div class="s">Lee el XLSX con sus enlaces incrustados, limpia, detecta duplicadas, arma «texto» con las menciones de la
-      marca/alias/voceros, agrupa noticias iguales o similares y les pone el mismo tono y subtema.</div>
-      <div class="s">{html.escape(MOTOR_DETALLE)}</div></div>""")
-
-    def al_click(_):
-        boton.disabled = True
-        salida.clear_output()
-        panel.iniciar()
-        t0 = time.time()
-        try:
-            if not marca.value.strip():
-                raise ErrorProceso("Escribe la marca del cliente.")
-            nombre, datos = _archivo(dossier)
-            if datos is None and ruta.value.strip():
-                if not os.path.exists(ruta.value.strip()):
-                    raise ErrorProceso(f"No existe la ruta {ruta.value.strip()}")
-                nombre = os.path.basename(ruta.value.strip())
-                with open(ruta.value.strip(), "rb") as fh:
-                    datos = fh.read()
-            if datos is None:
-                raise ErrorProceso("Sube el dossier .xlsx o escribe su ruta.")
-            if boletin.value and corte_m.value >= corte_t.value:
-                raise ErrorProceso("El corte de la mañana debe ser menor que el de la tarde.")
-            _, cons = _archivo(consol)
-            cfg = {"marca": marca.value.strip(), "aliases": _lista(alias.value), "voceros": _lista(voceros.value),
-                   "reglas": reglas.value, "umbral": float(umbral.value), "max_filas": int(max_filas.value),
-                   "boletin": bool(boletin.value), "etq_m": etq_m.value.strip(), "etq_t": etq_t.value.strip(),
-                   "corte_m": int(corte_m.value), "corte_t": int(corte_t.value), "consolidado": cons}
-            reiniciar_uso()
-            r = procesar(datos, nombre, cfg, panel)
-            panel.pct, panel.msg, panel.activo = 100, "Completado", "excel"
-            panel.final = html_resultado(r, time.time() - t0)
-            panel.detener()
-            with salida:
-                try:
-                    from google.colab import files
-                    files.download(r["ruta"])
-                except Exception:
-                    print("Archivo guardado en", r["ruta"])
-        except Exception as exc:
-            panel.error = f"{type(exc).__name__}: {exc}" if not isinstance(exc, ErrorProceso) else str(exc)
-            panel.detener()
-            if not isinstance(exc, ErrorProceso):
-                with salida:
-                    import traceback
-                    traceback.print_exc()
-        finally:
-            panel.vivo = False
-            boton.disabled = False
-
-    boton.on_click(al_click)
-    caja = W.VBox([
-        cabecera,
-        W.HTML('<div class="cc-sec">Cliente</div>'), marca, alias, voceros, reglas,
-        W.HTML('<div class="cc-sec">Archivos</div>'), W.HBox([dossier, consol]), ruta,
-        W.HTML('<div class="cc-sec">Opciones</div>'), umbral, max_filas, boletin, caja_bol,
-        W.HTML('<div style="height:8px"></div>'), boton, panel_w, salida,
-    ])
-    caja.add_class("cc-wrap")
-    panel.pintar()
-    display(caja)
+    app = "dossier_" + re.sub(r"\W", "", NOMBRE_MOTOR.lower())[:12] + "_"
+    try:
+        from google.colab import output
+        output.register_callback(app + "iniciar", _cb_iniciar)
+        output.register_callback(app + "estado", _cb_estado)
+        output.register_callback(app + "descargar", _cb_descargar)
+    except ImportError:
+        print("Esta celda está pensada para Google Colab.")
+    pagina = (_PLANTILLA.replace("__PASOS__", json.dumps(PASOS, ensure_ascii=False))
+              .replace("__MOTOR__", html.escape(MOTOR_DETALLE)).replace("APP", app))
+    display(HTML(pagina))
 
 
 lanzar_interfaz()

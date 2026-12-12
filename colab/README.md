@@ -5,7 +5,7 @@ Dos celdas independientes. Cada una se pega completa en **una sola celda** de Co
 | Archivo | Clasifica con | Entorno |
 |---|---|---|
 | `celda_1_haiku.py` | Claude Haiku 5.5 (`claude-haiku-5-5`) por API | CPU o GPU |
-| `celda_2_modelo_abierto_gpu.py` | Qwen3-4B-Instruct-2507 (Apache-2.0, uso comercial) en la GPU con transformers; vLLM opcional | **T4 GPU** (gratis) o superior |
+| `celda_2_modelo_abierto_gpu.py` | Qwen3-4B-Instruct-2507 (Apache-2.0, uso comercial) en la GPU con transformers (o Qwen3-1.7B, más ágil) | **T4 GPU** (gratis) o superior |
 
 Las dos replican la app (lectura con hipervínculos incrustados, limpieza, menciones,
 duplicadas, «Contexto analizado», «texto», Link Ext / Web Ext / Audio, formato boletín opcional)
@@ -44,6 +44,16 @@ No pegues la clave en el código ni en el chat; si alguna quedó expuesta, revó
 
 ## Arranque rápido
 
-- Solo se instala lo que Colab no trae, con `uv` (segundos). Nada de PyTorch ni modelos de embeddings.
-- Celda 2: por defecto usa `transformers` (ya instalado) y Qwen3-4B-Instruct-2507 en fp16 (~8 GB, cabe en la T4).
-  La opción «vLLM» clasifica más rápido en dossiers grandes, pero instala vLLM (~2-4 min la primera vez).
+- La interfaz aparece en segundos: es HTML propio (no widgets), con barra de avance y cronómetro
+  que corren en el navegador, así que no se congelan mientras Python trabaja.
+- Solo se instala lo que Colab no trae, con `uv`. Nada de vLLM ni modelos de embeddings.
+- Celda 2: el modelo se descarga y carga **en segundo plano** mientras llenas el formulario; el
+  encabezado muestra los GB descargados, la velocidad y cuándo queda listo en la GPU. Si le das
+  «Procesar» antes, la limpieza avanza y la clasificación espera al modelo.
+- Celda 2: Qwen3-4B-Instruct-2507 en fp16 (~8 GB, cabe en la T4) o Qwen3-1.7B (~3,4 GB, carga más rápido).
+
+## Memoria de la GPU (celda 2)
+
+La generación calcula las probabilidades solo del último token (no de todo el texto), arma los lotes
+por cantidad de tokens (`TOKENS_POR_LOTE`) y, si aun así la GPU se queda sin memoria, parte el lote
+a la mitad y reintenta. Así se evita el error `CUDA out of memory`.

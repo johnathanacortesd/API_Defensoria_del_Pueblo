@@ -1645,6 +1645,9 @@ if EN_COLAB:
     colab_output.register_callback(f"cb_descargar_colab_{PREFIJO_CB}", cb_descargar_colab)
     colab_output.register_callback(f"cb_estado_motor_{PREFIJO_CB}", cb_estado_motor)
     colab_output.register_callback(f"cb_precargar_{PREFIJO_CB}", cb_precargar)
+    if "motor_desbloquear" in globals():
+        colab_output.register_callback(f"cb_desbloquear_{PREFIJO_CB}",
+                                       lambda contrasena: JSON(motor_desbloquear(str(contrasena or ""))))
 
 # ==============================================================================
 # AGRUPACIÓN Y CONSISTENCIA AL ESTILO API_2_GRILL
@@ -2058,6 +2061,13 @@ _PLANTILLA_HTML = r"""
   .motor-dot.ok { background: #34d399; animation: none; }
   .motor-dot.err { background: #f87171; animation: none; }
   @keyframes pulseW { 0% { opacity: 1; } 50% { opacity: .35; } 100% { opacity: 1; } }
+  .lock { display: none; margin-top: 8px; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .lock input { width: 260px; background: rgba(255,255,255,.95); border: 1px solid rgba(255,255,255,.4); color: #0f172a;
+    border-radius: 9px; padding: 8px 11px; font-size: 13px; outline: none; }
+  .lock button { border: none; border-radius: 9px; padding: 8px 14px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+    background: #fbbf24; color: #1f2937; }
+  .lock button:disabled { opacity: .6; cursor: wait; }
+  .lock-msg { font-size: 12px; font-weight: 600; color: #fecaca; }
   .motor-bar { height: 5px; border-radius: 999px; background: rgba(255,255,255,.15); margin-top: 7px; overflow: hidden; display: none; }
   .motor-bar div { height: 100%; width: 0%; background: linear-gradient(90deg, #60a5fa, #34d399); transition: width .4s ease; }
   .motor-bar.indet div { width: 35% !important; animation: indet 1.3s ease-in-out infinite; }
@@ -2189,6 +2199,12 @@ _PLANTILLA_HTML = r"""
     <div class="motor">
       <div class="motor-line"><span class="motor-dot" id="motorDot"></span><span id="motorTxt">Consultando __MOTOR__…</span></div>
       <div class="motor-bar" id="motorBar"><div id="motorFill"></div></div>
+      <div class="lock" id="lockBox">
+        <input type="password" id="claveCelda" placeholder="Contraseña de la celda" autocomplete="off"
+               onkeydown="if (event.key === 'Enter') desbloquear()" />
+        <button id="btnDesbloquear" onclick="desbloquear()">🔓 Desbloquear</button>
+        <span class="lock-msg" id="lockMsg"></span>
+      </div>
     </div>
   </div>
 
@@ -2339,7 +2355,7 @@ _PLANTILLA_HTML = r"""
   const $ = (id) => document.getElementById(id);
   const dropzone = $('dropzone'), fileInput = $('fileInput'), btnProcesar = $('btnProcesar');
   let archivoListo = false, modoEstructura = 'estandar';
-  let timerInterval = null, timerStart = 0, procesando = false, sondeo = null, motorListo = false;
+  let timerInterval = null, timerStart = 0, procesando = false, sondeo = null, motorListo = false, bloqueado = false;
 
   async function llamar(nombre, args) {
     const r = await google.colab.kernel.invokeFunction(cb(nombre), args || [], {});
@@ -2354,7 +2370,11 @@ _PLANTILLA_HTML = r"""
     dot.className = 'motor-dot' + (d.error ? ' err' : (d.listo ? ' ok' : ''));
     $('motorTxt').textContent = d.error ? ('⚠️ ' + d.error) : (d.msg || 'Preparando…');
     motorListo = !!d.listo;
-    if (d.listo || d.error) { bar.style.display = 'none'; }
+    bloqueado = !!d.bloqueado;
+    $('lockBox').style.display = bloqueado ? 'flex' : 'none';
+    $('lockMsg').textContent = d.msg_clave || '';
+    btnProcesar.disabled = !archivoListo || bloqueado || procesando;
+    if (d.listo || d.error || bloqueado) { bar.style.display = 'none'; }
     else {
       bar.style.display = 'block';
       if (d.pct === null || d.pct === undefined) { bar.classList.add('indet'); }
@@ -2368,16 +2388,25 @@ _PLANTILLA_HTML = r"""
     try {
       const d = await llamar('estado_motor');
       pintarMotor(d);
-      if (!d.listo && !d.error) sondeo = setTimeout(consultarMotor, 900);
+      if (!d.listo && !d.error && !d.bloqueado) sondeo = setTimeout(consultarMotor, 900);
     } catch (e) { sondeo = setTimeout(consultarMotor, 2500); }
   }
   async function cambiarModelo() {
     try { pintarMotor(await llamar('precargar', [$('modelo').value])); } catch (e) {}
     if (!sondeo) consultarMotor();
   }
+  async function desbloquear() {
+    const campo = $('claveCelda'), boton = $('btnDesbloquear');
+    if (!campo.value) { $('lockMsg').textContent = 'Escribe la contraseña'; return; }
+    boton.disabled = true; $('lockMsg').textContent = 'Verificando…';
+    try { const d = await llamar('desbloquear', [campo.value]); campo.value = ''; pintarMotor(d); }
+    catch (e) { $('lockMsg').textContent = 'No se pudo verificar: ' + e; }
+    boton.disabled = false;
+  }
   function actualizarNota() {
     const n = $('btnNote');
     if (procesando) { n.textContent = ''; return; }
+    if (bloqueado) { n.textContent = '🔒 Escribe la contraseña de la celda (arriba) para poder ejecutar'; return; }
     if (!archivoListo) n.textContent = 'Sube un archivo .xlsx para empezar';
     else if (!motorListo) n.textContent = 'Puedes ejecutar ya: la limpieza arranca y la clasificación espera a que el modelo termine de cargar';
     else n.textContent = '';
@@ -2453,7 +2482,7 @@ _PLANTILLA_HTML = r"""
         data.columnas.forEach(c => { selT.add(new Option(c, c, false, c === data.col_titulo)); selR.add(new Option(c, c, false, c === data.col_resumen)); });
         $('estructuraBox').style.display = 'block';
         archivoListo = true;
-        btnProcesar.disabled = false;
+        btnProcesar.disabled = bloqueado;
         actualizarNota();
       } catch (err) { infoEl.style.display = 'none'; mostrarError('Error comunicando con Colab: ' + err); }
     };
@@ -2463,6 +2492,7 @@ _PLANTILLA_HTML = r"""
   async function iniciarProcesamiento() {
     limpiarError();
     if (!archivoListo) { mostrarError('Primero sube un archivo .xlsx.'); return; }
+    if (bloqueado) { mostrarError('La celda está protegida: escribe la contraseña arriba y pulsa Desbloquear.'); $('claveCelda').focus(); return; }
     const cliente = $('cliente').value.trim();
     if (!cliente) { mostrarError('Debes ingresar el nombre de la Marca o Cliente Principal.'); $('cliente').focus(); return; }
     btnProcesar.disabled = true;

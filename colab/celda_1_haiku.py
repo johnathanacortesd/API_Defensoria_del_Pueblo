@@ -4,8 +4,13 @@
 # - Misma interfaz y misma limpieza que la celda del modelo abierto, sin GPU.
 # - Lotes multi-noticia: varias notas por petición y varias peticiones en paralelo.
 # - Hojas Regiones e Internet de Google Sheets por defecto (si no responden, sigue sin ellas).
-# Secretos de Colab (🔑): ANTHROPIC_API_KEY (obligatorio); REGIONES_CSV_URL, INTERNET_CSV_URL (opcionales)
+# Acceso a la API (elige uno):
+#  - Con contraseña: pega abajo el texto cifrado que genera «celda_0_cifrar_api_key.py». La celda pide la
+#    contraseña en la interfaz; sin ella la API key no se puede descifrar. La contraseña no se guarda en ningún lado.
+#  - Sin contraseña: deja el campo vacío y usa el secreto ANTHROPIC_API_KEY (panel 🔑 de Colab).
+# Secretos opcionales: REGIONES_CSV_URL, INTERNET_CSV_URL
 # ==============================================================================
+CLAVE_API_CIFRADA = ""  #@param {type:"string"}
 MOTOR = "haiku"
 PAQUETES_MOTOR = [
     ("anthropic", "1.0.0", "anthropic>=1.0.0"),
@@ -584,7 +589,7 @@ def actualizar_progreso_ui(porcentaje: int, mensaje: str, fase: int = 1, sub_pct
             pass
 
 # ==============================================================================
-# MOTOR: CLAUDE HAIKU 5.5 POR API (la clave sale de los Secretos de Colab)
+# MOTOR: CLAUDE HAIKU 5.5 POR API (clave cifrada con contraseña, o desde los Secretos de Colab)
 # ==============================================================================
 import anthropic
 
@@ -609,14 +614,62 @@ CATALOGO_MODELOS = {
 }
 MODELO_DEFECTO = "haiku|rapido"
 
-_API_KEY = _leer_secret_colab("ANTHROPIC_API_KEY")
+# Con CLAVE_API_CIFRADA la API key solo existe cifrada en la celda: se descifra en memoria con la contraseña
+# que se escribe en la interfaz (scrypt + Fernet). El secreto ANTHROPIC_API_KEY se ignora en ese modo.
+_CIFRADA = str(globals().get("CLAVE_API_CIFRADA") or "").strip()
+PROTEGIDA = bool(_CIFRADA)
+MAX_INTENTOS_CLAVE = 5
+_BLOQUEO = {"intentos": 0}
+_API_KEY = "" if PROTEGIDA else _leer_secret_colab("ANTHROPIC_API_KEY")
 _CLIENTE = anthropic.Anthropic(api_key=_API_KEY, max_retries=6, timeout=180.0) if _API_KEY else None
 _MODO = {"preciso": False}
 _AVISO_CLAVE = ("Falta el secreto ANTHROPIC_API_KEY: abre el panel 🔑 Secretos de Colab, agrégalo con tu API key "
-                "de Anthropic, activa «Acceso del notebook» y vuelve a ejecutar la celda.")
+                "de Anthropic, activa «Acceso del notebook» y vuelve a ejecutar la celda. "
+                "O protege la celda con contraseña (celda_0_cifrar_api_key.py).")
 
-BADGE_MOTOR_OK = bool(_API_KEY)
-BADGE_MOTOR_TXT = "🟢 API key desde Secretos de Colab" if _API_KEY else "⚠️ Falta ANTHROPIC_API_KEY en Secretos"
+BADGE_MOTOR_OK = bool(_API_KEY) or PROTEGIDA
+BADGE_MOTOR_TXT = ("🔒 Protegida con contraseña" if PROTEGIDA else
+                   "🟢 API key desde Secretos de Colab" if _API_KEY else "⚠️ Falta ANTHROPIC_API_KEY en Secretos")
+
+
+def _descifrar_api_key(texto_cifrado: str, contrasena: str) -> str:
+    """Formato v1$<sal base64>$<token Fernet>. Lanza ValueError si la contraseña no corresponde."""
+    import base64 as _b64
+    import hashlib as _hl
+    from cryptography.fernet import Fernet, InvalidToken
+    try:
+        version, sal_b64, token = texto_cifrado.split("$", 2)
+        if version != "v1":
+            raise ValueError
+        sal = _b64.urlsafe_b64decode(sal_b64)
+    except ValueError:
+        raise RuntimeError("CLAVE_API_CIFRADA no tiene el formato esperado: vuelve a generarla con celda_0_cifrar_api_key.py.")
+    llave = _hl.scrypt(contrasena.encode("utf-8"), salt=sal, n=2 ** 15, r=8, p=1, maxmem=64 * 1024 * 1024, dklen=32)
+    try:
+        return Fernet(_b64.urlsafe_b64encode(llave)).decrypt(token.encode("ascii")).decode("utf-8")
+    except InvalidToken:
+        raise ValueError("contraseña incorrecta")
+
+
+def motor_desbloquear(contrasena: str):
+    global _API_KEY, _CLIENTE
+    if not PROTEGIDA or _API_KEY:
+        return motor_estado()
+    if _BLOQUEO["intentos"] >= MAX_INTENTOS_CLAVE:
+        return dict(motor_estado(), msg_clave="Demasiados intentos. Reinicia el entorno de ejecución para volver a probar.")
+    try:
+        clave = _descifrar_api_key(_CIFRADA, contrasena or "")
+    except ValueError:
+        _BLOQUEO["intentos"] += 1
+        time.sleep(1.5)
+        quedan = MAX_INTENTOS_CLAVE - _BLOQUEO["intentos"]
+        return dict(motor_estado(), msg_clave=f"Contraseña incorrecta · quedan {quedan} intentos" if quedan
+                    else "Demasiados intentos. Reinicia el entorno de ejecución para volver a probar.")
+    except RuntimeError as e:
+        return dict(motor_estado(), msg_clave=str(e))
+    _API_KEY = clave
+    _CLIENTE = anthropic.Anthropic(api_key=_API_KEY, max_retries=6, timeout=180.0)
+    return motor_estado()
 HERO_EYEBROW = "⚡ Claude Haiku 5.5 · API de Anthropic · Español de Colombia"
 HERO_DESC = ("Sin GPU ni descargas: <strong>Claude Haiku 5.5</strong> clasifica por API · "
              "Hojas <strong>Regiones</strong> e <strong>Internet</strong> de Google Sheets · "
@@ -632,6 +685,9 @@ def motor_precargar(modelo_id):
 
 
 def motor_estado():
+    if PROTEGIDA and not _API_KEY:
+        return {"listo": False, "bloqueado": True, "msg": "🔒 Celda protegida: escribe la contraseña para usar Claude Haiku",
+                "pct": None, "error": None, "modelo": MODELO_API}
     if not _API_KEY:
         return {"listo": False, "msg": "", "pct": None, "error": _AVISO_CLAVE, "modelo": MODELO_API}
     modo = "preciso (razonamiento adaptativo)" if _MODO["preciso"] else "rápido"
@@ -641,10 +697,11 @@ def motor_estado():
 
 def motor_preparar(modelo_id):
     if not _API_KEY:
-        raise RuntimeError(_AVISO_CLAVE)
+        raise RuntimeError("La celda está bloqueada: escribe la contraseña arriba y pulsa Desbloquear."
+                           if PROTEGIDA else _AVISO_CLAVE)
     motor_precargar(modelo_id)
     actualizar_progreso_ui(20, f"{NOMBRE_MOTOR} listo por API", fase=1, sub_pct=100,
-                           sub_msg="Clave leída desde los Secretos de Colab")
+                           sub_msg="Clave desbloqueada con contraseña" if PROTEGIDA else "Clave leída desde los Secretos de Colab")
     return MODELO_API + (" (preciso)" if _MODO["preciso"] else " (rápido)")
 
 
@@ -672,7 +729,8 @@ def _una_llamada(prompt, max_new_tokens, esquema=None):
             USO["errores"] += 1
         return ""
     except anthropic.AuthenticationError:
-        raise RuntimeError("La API key de ANTHROPIC_API_KEY no es válida. Revísala en los Secretos de Colab.")
+        raise RuntimeError("La API key no es válida. " + ("Vuelve a cifrarla con celda_0_cifrar_api_key.py." if PROTEGIDA
+                                                           else "Revísala en los Secretos de Colab."))
     except anthropic.PermissionDeniedError as e:
         raise RuntimeError(f"La API key no tiene acceso a {MODELO_API}: {e}")
     except Exception:  # noqa: BLE001  (red, 5xx tras reintentos): esa nota se reintenta sola más adelante
@@ -1455,6 +1513,9 @@ if EN_COLAB:
     colab_output.register_callback(f"cb_descargar_colab_{PREFIJO_CB}", cb_descargar_colab)
     colab_output.register_callback(f"cb_estado_motor_{PREFIJO_CB}", cb_estado_motor)
     colab_output.register_callback(f"cb_precargar_{PREFIJO_CB}", cb_precargar)
+    if "motor_desbloquear" in globals():
+        colab_output.register_callback(f"cb_desbloquear_{PREFIJO_CB}",
+                                       lambda contrasena: JSON(motor_desbloquear(str(contrasena or ""))))
 
 # ==============================================================================
 # AGRUPACIÓN Y CONSISTENCIA AL ESTILO API_2_GRILL
@@ -1868,6 +1929,13 @@ _PLANTILLA_HTML = r"""
   .motor-dot.ok { background: #34d399; animation: none; }
   .motor-dot.err { background: #f87171; animation: none; }
   @keyframes pulseW { 0% { opacity: 1; } 50% { opacity: .35; } 100% { opacity: 1; } }
+  .lock { display: none; margin-top: 8px; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .lock input { width: 260px; background: rgba(255,255,255,.95); border: 1px solid rgba(255,255,255,.4); color: #0f172a;
+    border-radius: 9px; padding: 8px 11px; font-size: 13px; outline: none; }
+  .lock button { border: none; border-radius: 9px; padding: 8px 14px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+    background: #fbbf24; color: #1f2937; }
+  .lock button:disabled { opacity: .6; cursor: wait; }
+  .lock-msg { font-size: 12px; font-weight: 600; color: #fecaca; }
   .motor-bar { height: 5px; border-radius: 999px; background: rgba(255,255,255,.15); margin-top: 7px; overflow: hidden; display: none; }
   .motor-bar div { height: 100%; width: 0%; background: linear-gradient(90deg, #60a5fa, #34d399); transition: width .4s ease; }
   .motor-bar.indet div { width: 35% !important; animation: indet 1.3s ease-in-out infinite; }
@@ -1999,6 +2067,12 @@ _PLANTILLA_HTML = r"""
     <div class="motor">
       <div class="motor-line"><span class="motor-dot" id="motorDot"></span><span id="motorTxt">Consultando __MOTOR__…</span></div>
       <div class="motor-bar" id="motorBar"><div id="motorFill"></div></div>
+      <div class="lock" id="lockBox">
+        <input type="password" id="claveCelda" placeholder="Contraseña de la celda" autocomplete="off"
+               onkeydown="if (event.key === 'Enter') desbloquear()" />
+        <button id="btnDesbloquear" onclick="desbloquear()">🔓 Desbloquear</button>
+        <span class="lock-msg" id="lockMsg"></span>
+      </div>
     </div>
   </div>
 
@@ -2149,7 +2223,7 @@ _PLANTILLA_HTML = r"""
   const $ = (id) => document.getElementById(id);
   const dropzone = $('dropzone'), fileInput = $('fileInput'), btnProcesar = $('btnProcesar');
   let archivoListo = false, modoEstructura = 'estandar';
-  let timerInterval = null, timerStart = 0, procesando = false, sondeo = null, motorListo = false;
+  let timerInterval = null, timerStart = 0, procesando = false, sondeo = null, motorListo = false, bloqueado = false;
 
   async function llamar(nombre, args) {
     const r = await google.colab.kernel.invokeFunction(cb(nombre), args || [], {});
@@ -2164,7 +2238,11 @@ _PLANTILLA_HTML = r"""
     dot.className = 'motor-dot' + (d.error ? ' err' : (d.listo ? ' ok' : ''));
     $('motorTxt').textContent = d.error ? ('⚠️ ' + d.error) : (d.msg || 'Preparando…');
     motorListo = !!d.listo;
-    if (d.listo || d.error) { bar.style.display = 'none'; }
+    bloqueado = !!d.bloqueado;
+    $('lockBox').style.display = bloqueado ? 'flex' : 'none';
+    $('lockMsg').textContent = d.msg_clave || '';
+    btnProcesar.disabled = !archivoListo || bloqueado || procesando;
+    if (d.listo || d.error || bloqueado) { bar.style.display = 'none'; }
     else {
       bar.style.display = 'block';
       if (d.pct === null || d.pct === undefined) { bar.classList.add('indet'); }
@@ -2178,16 +2256,25 @@ _PLANTILLA_HTML = r"""
     try {
       const d = await llamar('estado_motor');
       pintarMotor(d);
-      if (!d.listo && !d.error) sondeo = setTimeout(consultarMotor, 900);
+      if (!d.listo && !d.error && !d.bloqueado) sondeo = setTimeout(consultarMotor, 900);
     } catch (e) { sondeo = setTimeout(consultarMotor, 2500); }
   }
   async function cambiarModelo() {
     try { pintarMotor(await llamar('precargar', [$('modelo').value])); } catch (e) {}
     if (!sondeo) consultarMotor();
   }
+  async function desbloquear() {
+    const campo = $('claveCelda'), boton = $('btnDesbloquear');
+    if (!campo.value) { $('lockMsg').textContent = 'Escribe la contraseña'; return; }
+    boton.disabled = true; $('lockMsg').textContent = 'Verificando…';
+    try { const d = await llamar('desbloquear', [campo.value]); campo.value = ''; pintarMotor(d); }
+    catch (e) { $('lockMsg').textContent = 'No se pudo verificar: ' + e; }
+    boton.disabled = false;
+  }
   function actualizarNota() {
     const n = $('btnNote');
     if (procesando) { n.textContent = ''; return; }
+    if (bloqueado) { n.textContent = '🔒 Escribe la contraseña de la celda (arriba) para poder ejecutar'; return; }
     if (!archivoListo) n.textContent = 'Sube un archivo .xlsx para empezar';
     else if (!motorListo) n.textContent = 'Puedes ejecutar ya: la limpieza arranca y la clasificación espera a que el modelo termine de cargar';
     else n.textContent = '';
@@ -2263,7 +2350,7 @@ _PLANTILLA_HTML = r"""
         data.columnas.forEach(c => { selT.add(new Option(c, c, false, c === data.col_titulo)); selR.add(new Option(c, c, false, c === data.col_resumen)); });
         $('estructuraBox').style.display = 'block';
         archivoListo = true;
-        btnProcesar.disabled = false;
+        btnProcesar.disabled = bloqueado;
         actualizarNota();
       } catch (err) { infoEl.style.display = 'none'; mostrarError('Error comunicando con Colab: ' + err); }
     };
@@ -2273,6 +2360,7 @@ _PLANTILLA_HTML = r"""
   async function iniciarProcesamiento() {
     limpiarError();
     if (!archivoListo) { mostrarError('Primero sube un archivo .xlsx.'); return; }
+    if (bloqueado) { mostrarError('La celda está protegida: escribe la contraseña arriba y pulsa Desbloquear.'); $('claveCelda').focus(); return; }
     const cliente = $('cliente').value.trim();
     if (!cliente) { mostrarError('Debes ingresar el nombre de la Marca o Cliente Principal.'); $('cliente').focus(); return; }
     btnProcesar.disabled = true;

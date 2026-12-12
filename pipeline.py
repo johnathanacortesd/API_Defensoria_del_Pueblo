@@ -875,7 +875,7 @@ def extract_hyperlinks_from_xlsx(xlsx_bytes: bytes, sheet_title: str) -> Dict[Tu
             end = xml_tail.find(b"</hyperlinks>", idx)
             chunk = xml_tail[idx:] if end < 0 else xml_tail[idx:end + len(b"</hyperlinks>")]
             try:
-                hyper_tree = ET.fromstring(chunk)
+                hyper_tree = _parse_hyperlinks_chunk(chunk)
             except ET.ParseError:
                 logger.warning("No se pudo parsear el bloque de hipervínculos; se continúa sin ellos.")
                 return result
@@ -894,6 +894,32 @@ def extract_hyperlinks_from_xlsx(xlsx_bytes: bytes, sheet_title: str) -> Dict[Tu
     except Exception:
         logger.exception("Fallo al extraer hipervínculos; se continúa con los valores de celda.")
     return result
+
+
+_REL_NS_URI = REL_NS.strip("{}")
+_PREFIX_USE_RE = re.compile(rb"[\s<]([A-Za-z_][\w.-]*):[A-Za-z_]")
+
+
+def _parse_hyperlinks_chunk(chunk: bytes):
+    """Parsea el bloque <hyperlinks> recortado de la hoja.
+
+    Excel y xlsxwriter escriben ``<hyperlink ref="J2" r:id="rId1"/>`` y
+    declaran el prefijo ``r:`` (y otros, como ``xr:``) solo en la raíz
+    ``<worksheet>``. El bloque recortado no la incluye, así que se inyectan
+    en la etiqueta de apertura las declaraciones de los prefijos que se usan
+    sin declarar; si no, ``ET.fromstring`` falla por prefijo no ligado.
+    """
+    declared = set(re.findall(rb"xmlns:([A-Za-z_][\w.-]*)\s*=", chunk))
+    used = set(_PREFIX_USE_RE.findall(chunk)) - {b"xmlns", b"xml"}
+    decls = b""
+    if b"r" not in declared:
+        decls += b' xmlns:r="' + _REL_NS_URI.encode() + b'"'
+        declared.add(b"r")
+    for prefix in sorted(used - declared):
+        decls += b" xmlns:" + prefix + b'="urn:undeclared:' + prefix + b'"'
+    if decls:
+        chunk = chunk.replace(b"<hyperlinks", b"<hyperlinks" + decls, 1)
+    return ET.fromstring(chunk)
 
 
 def _read_xml_tail(sheet_fh, tail_bytes: int) -> bytes:

@@ -5,6 +5,14 @@ con una función nueva en la **v1.0**: **Resumen para informe** a partir de
 un xlsx corregido.
 
 
+### v1.43 — Radio y Televisión con el CuerpoEs completo también en «Columnas personalizadas» (2026-12-13)
+
+- Si en «Columnas personalizadas» la columna de cuerpo elegida era
+  «Resumen - Aclaracion», CuerpoEs quedaba renombrada «CuerpoEs (original)»
+  y Radio/TV (AM, FM, Aire, Cable, Radio, Televisión) salían con el resumen
+  corto. Ahora toman el texto completo de CuerpoEs con cualquiera de los dos
+  encabezados.
+
 ### v1.42 — Radio y Televisión: Resumen - Aclaracion = CuerpoEs (2026-12-13)
 
 - En Radio y Televisión (AM, FM, Aire, Cable, Radio, Televisión) la columna

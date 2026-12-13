@@ -1526,6 +1526,25 @@ def construir_ai_config_custom(brand, alias_txt, voceros_txt, criterio,
     }
 
 
+def _cuerpoes_por_fila(df) -> pd.Series:
+    """Texto de CuerpoEs de cada fila (limpio con clean_cuerpo).
+
+    v1.43: en la pestaña «Columnas personalizadas» la columna CuerpoEs puede
+    llegar renombrada como «CuerpoEs (original)» (cuando se eligió otra
+    columna como cuerpo). Se aceptan ambos encabezados; por fila se usa el
+    primero que traiga texto.
+    """
+    out = pd.Series([""] * len(df), index=df.index, dtype=object)
+    for col in df.columns:
+        if norm_key(col) not in ("cuerpoes", "cuerpoesoriginal"):
+            continue
+        vals = df[col].apply(lambda v: v.get("value") if isinstance(v, dict) else v)
+        vals = vals.astype(str).apply(clean_cuerpo)
+        falta = out.str.strip() == ""
+        out[falta] = vals[falta]
+    return out
+
+
 def normalize_dossier_dataframe(df, region_map, internet_map, progress: ProgressCb = None):
     if df is None or df.empty:
         return pd.DataFrame()
@@ -1628,7 +1647,7 @@ def normalize_dossier_dataframe(df, region_map, internet_map, progress: Progress
     # «Columnas personalizadas»— también recibe el CuerpoEs. Si la fila no
     # trae CuerpoEs, se deja el resumen original de la fila en vez de
     # dejarlo vacío (aplica a cualquier tipo de medio).
-    cuerpoes_fila = get_column_robust(df, "CuerpoEs").astype(str).apply(clean_cuerpo)
+    cuerpoes_fila = _cuerpoes_por_fila(df)
     cuerpoes_fila.index = df.index
     resumen_fila.index = df.index
     vacio = df["Resumen - Aclaracion"].astype(str).str.strip() == ""

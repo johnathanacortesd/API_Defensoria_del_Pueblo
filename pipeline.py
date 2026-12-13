@@ -1611,7 +1611,34 @@ def normalize_dossier_dataframe(df, region_map, internet_map, progress: Progress
     # con las entidades HTML decodificadas por clean_cuerpo), para TODOS
     # los tipos de medio. Antes, a Prensa/Internet/Revistas se les
     # rearmaban los párrafos y se les forzaba un punto final.
+    # v1.42: resumen original de cada fila (antes de sobrescribirlo), para
+    # las filas sin CuerpoEs.
+    resumen_fila = get_column_robust(df, "Resumen - Aclaracion")
+    if resumen_fila.dropna().empty:
+        resumen_fila = get_column_robust(df, "Resumen")
+    resumen_fila = resumen_fila.astype(str).apply(clean_cuerpo)
+
     df["Resumen - Aclaracion"] = cuerpo_cleaned
+
+    # v1.42 (pedido del usuario): en Radio y Televisión (AM, FM, Aire,
+    # Cable, Radio, Televisión) el Resumen - Aclaracion es SIEMPRE el texto
+    # de la columna CuerpoEs, fila por fila. Si el xlsx trae el resumen con
+    # otro encabezado («Resumen - Aclaración», con tilde o espacios
+    # distintos), esa columna original —la que conserva la pestaña
+    # «Columnas personalizadas»— también recibe el CuerpoEs. Si la fila no
+    # trae CuerpoEs, se deja el resumen original de la fila en vez de
+    # dejarlo vacío (aplica a cualquier tipo de medio).
+    cuerpoes_fila = get_column_robust(df, "CuerpoEs").astype(str).apply(clean_cuerpo)
+    cuerpoes_fila.index = df.index
+    resumen_fila.index = df.index
+    vacio = df["Resumen - Aclaracion"].astype(str).str.strip() == ""
+    df.loc[vacio, "Resumen - Aclaracion"] = resumen_fila[vacio]
+    av_con_cuerpo = is_av & (cuerpoes_fila.str.strip() != "")
+    df.loc[av_con_cuerpo, "Resumen - Aclaracion"] = cuerpoes_fila[av_con_cuerpo]
+    for _col in list(df.columns):
+        if _col != "Resumen - Aclaracion" and norm_key(_col) == "resumenaclaracion":
+            df[_col] = df[_col].astype(object)
+            df.loc[av_con_cuerpo, _col] = cuerpoes_fila[av_con_cuerpo]
 
     url_nota_av = df.get("URL Nota AV", df.get("Link Nota AV", pd.Series([""] * len(df))))
     url_streaming = df.get("URL (Streaming - Imagen)", pd.Series([""] * len(df)))

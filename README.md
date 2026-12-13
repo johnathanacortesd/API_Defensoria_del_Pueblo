@@ -5,6 +5,17 @@ con una función nueva en la **v1.0**: **Resumen para informe** a partir de
 un xlsx corregido.
 
 
+### v1.42 — Radio y Televisión: Resumen - Aclaracion = CuerpoEs (2026-12-13)
+
+- En Radio y Televisión (AM, FM, Aire, Cable, Radio, Televisión) la columna
+  **Resumen - Aclaracion** lleva siempre el texto de **CuerpoEs**, fila por
+  fila.
+- También en «Columnas personalizadas» cuando el xlsx trae el encabezado
+  con otra forma («Resumen - Aclaración», con tilde): esa columna original
+  recibe el CuerpoEs en las filas de Radio/TV.
+- Si una fila no trae CuerpoEs, conserva su resumen original en vez de
+  quedar vacía.
+
 ### v1.41 — Ajustes al «texto» con el dossier del 6 de diciembre (2026-12-06)
 
 - «La institución…» ya no entra como oración vecina: en las notas del

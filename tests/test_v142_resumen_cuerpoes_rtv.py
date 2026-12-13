@@ -1,0 +1,48 @@
+# -*- coding: utf-8 -*-
+"""v1.42: en Radio y Televisión el «Resumen - Aclaracion» es el texto de
+CuerpoEs, también cuando el xlsx trae el encabezado con tilde y en la
+pestaña «Columnas personalizadas»."""
+import io
+
+import pandas as pd
+from openpyxl import load_workbook
+
+import pipeline as P
+
+
+def _correr(filas, preservar):
+    b = io.BytesIO()
+    pd.DataFrame(filas).to_excel(b, index=False)
+    b.seek(0)
+    r = P.process_dossier(b, {}, {}, ai_config={"brand": "Defensoría del Pueblo",
+                                                "preservar_columnas": preservar})
+    ws = load_workbook(io.BytesIO(r["output_data"])).active
+    hdr = [c.value for c in ws[1]]
+    return {d["Título"]: d for d in (dict(zip(hdr, row)) for row in ws.iter_rows(min_row=2, values_only=True))}
+
+
+def _fila(i, tipo, res, cuerpo, col_res="Resumen - Aclaracion"):
+    return {"NoticiaId": i, "Fecha": "06/12/2026", "Medio": f"Medio {i}", "Tipo de Medio": tipo,
+            "Título": f"Nota {i}", col_res: res, "CuerpoEs": cuerpo,
+            "Menciones - Empresa": "Defensoría del Pueblo"}
+
+
+def test_radio_tv_estandar():
+    out = _correr([_fila(1, "AM", "Resumen radio", "Cuerpo radio."),
+                   _fila(2, "Aire", "Resumen tv", "Cuerpo tv."),
+                   _fila(3, "Cable", "Resumen cable", "")], False)
+    assert out["Nota 1"]["Resumen - Aclaracion"] == "Cuerpo radio."
+    assert out["Nota 2"]["Resumen - Aclaracion"] == "Cuerpo tv."
+    # Sin CuerpoEs en la fila: no queda vacío, se deja el resumen original.
+    assert out["Nota 3"]["Resumen - Aclaracion"].startswith("Resumen cable")
+
+
+def test_radio_tv_columnas_personalizadas_encabezado_con_tilde():
+    col = "Resumen - Aclaración"
+    out = _correr([_fila(1, "FM", "Resumen radio", "Cuerpo radio.", col),
+                   _fila(2, "Televisión", "Resumen tv", "Cuerpo tv.", col),
+                   _fila(3, "Online", "Resumen web", "Cuerpo web.", col)], True)
+    assert out["Nota 1"][col] == "Cuerpo radio."
+    assert out["Nota 2"][col] == "Cuerpo tv."
+    # Los demás tipos de medio no cambian en la columna original.
+    assert out["Nota 3"][col] == "Resumen web"

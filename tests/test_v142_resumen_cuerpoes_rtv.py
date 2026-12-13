@@ -46,3 +46,25 @@ def test_radio_tv_columnas_personalizadas_encabezado_con_tilde():
     assert out["Nota 2"][col] == "Cuerpo tv."
     # Los demás tipos de medio no cambian en la columna original.
     assert out["Nota 3"][col] == "Resumen web"
+
+
+def test_v143_personalizada_con_resumen_elegido_como_cuerpo():
+    """Si en «Columnas personalizadas» se elige «Resumen - Aclaracion» como
+    cuerpo, CuerpoEs queda como «CuerpoEs (original)»: Radio/TV deben llevar
+    igual el CuerpoEs completo."""
+    largo = "Transcripción completa de la emisión. " * 30 + "FIN DEL CUERPO."
+    filas = [_fila(i, t, "Resumen corto truncado...", largo)
+             for i, t in enumerate(["AM", "FM", "Aire", "Cable", "Radio", "Televisión", "Online"])]
+    b = io.BytesIO()
+    pd.DataFrame(filas).to_excel(b, index=False)
+    datos = P.renombrar_columnas_xlsx(b.getvalue(), "Título", "Resumen - Aclaracion")
+    r = P.process_dossier(io.BytesIO(datos), {}, {}, ai_config={"brand": "Defensoría del Pueblo",
+                                                                "preservar_columnas": True})
+    ws = load_workbook(io.BytesIO(r["output_data"])).active
+    hdr = [c.value for c in ws[1]]
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        d = dict(zip(hdr, row))
+        if d["Tipo de Medio"] in ("Radio", "Televisión"):
+            assert d["Resumen - Aclaracion"] == largo
+        else:
+            assert d["Resumen - Aclaracion"].startswith("Resumen corto")

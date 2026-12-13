@@ -68,3 +68,14 @@ def test_v143_personalizada_con_resumen_elegido_como_cuerpo():
             assert d["Resumen - Aclaracion"] == largo
         else:
             assert d["Resumen - Aclaracion"].startswith("Resumen corto")
+
+
+def test_v144_signos_menor_mayor_no_recortan_el_cuerpo():
+    """Los «<» y «>» de una transcripción no son etiquetas HTML: el texto
+    entre ellos no se borra. Las etiquetas reales sí se quitan."""
+    t = ("Locutor: la temperatura es <5 grados. La Defensoría alertó del riesgo. "
+         "Oyente: eso es >lo que decimos. >> Habla el defensor << pausa >> sigue.")
+    assert P.clean_cuerpo(t) == t
+    assert P.clean_cuerpo('Uno<br>dos <p class="x">tres</p> <b>cuatro</b>') == "Uno\ndos tres cuatro"
+    out = _correr([_fila(1, "AM", "Resumen corto", t)], False)
+    assert out["Nota 1"]["Resumen - Aclaracion"] == t

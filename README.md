@@ -5,6 +5,13 @@ con una función nueva en la **v1.0**: **Resumen para informe** a partir de
 un xlsx corregido.
 
 
+### v1.44 — El CuerpoEs ya no se recorta con «<» y «>» (2026-12-13)
+
+- La limpieza del cuerpo borraba todo lo que hubiera entre un «<» y el
+  siguiente «>». En transcripciones de radio y TV («<<», «>>», «<5 grados»)
+  eso cortaba frases enteras del Resumen - Aclaracion. Ahora solo se quitan
+  etiquetas HTML reales (`<br>`, `<p>`, `<span …>`).
+
 ### v1.43 — Radio y Televisión con el CuerpoEs completo también en «Columnas personalizadas» (2026-12-13)
 
 - Si en «Columnas personalizadas» la columna de cuerpo elegida era

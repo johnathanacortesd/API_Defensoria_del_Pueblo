@@ -941,11 +941,18 @@ def clean_text(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
+_RE_ETIQUETA_HTML = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s[^<>]*)?/?>")
+
+
 def clean_cuerpo(text):
     if not isinstance(text, str) or text.strip() in ("", "nan", "None"):
         return ""
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
-    text = re.sub(r"<[^>]+>", "", text)
+    # v1.44: solo se quitan etiquetas HTML reales (<p>, </span>, <b class="x">).
+    # Antes se borraba todo lo que hubiera entre un "<" y el siguiente ">",
+    # y en transcripciones de radio/TV ("<<", ">>", "<5 grados") eso se
+    # comía frases enteras del CuerpoEs.
+    text = _RE_ETIQUETA_HTML.sub("", text)
     # v4.47: el cuerpo (Resumen - Aclaracion / CuerpoEs) se mantiene exacto:
     # la única limpieza es decodificar las entidades HTML, igual que en los
     # títulos (v4.46). No se quita, recorta ni reordena ninguna palabra.
